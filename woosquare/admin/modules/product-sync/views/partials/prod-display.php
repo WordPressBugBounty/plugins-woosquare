@@ -55,10 +55,20 @@
 		}
 
 		?>
+		<?php
+		$product_label = isset( $row['name'] ) ? trim( (string) $row['name'] ) : '';
+		if ( '' === $product_label && ! empty( $row['checkbox_val'] ) ) {
+			$product_label = sprintf(
+				/* translators: %d: WooCommerce product ID. */
+				__( 'Product #%d', 'woosquare' ),
+				(int) $row['checkbox_val']
+			);
+		}
+		?>
 		<?php if ( ! empty( $row['woo_id'] ) ) : ?>
-				<a target='_blank' href='<?php echo esc_url( admin_url( "post.php?post={$row['woo_id']}&action=edit" ) ); ?>'><?php echo esc_html( $row['name'] ); ?></a>
+				<a target='_blank' href='<?php echo esc_url( admin_url( "post.php?post={$row['woo_id']}&action=edit" ) ); ?>'><?php echo esc_html( $product_label ); ?></a>
 			<?php else : ?>
-				<?php echo esc_html( $row['name'] ); ?>
+				<?php echo esc_html( $product_label ); ?>
 			<?php endif; ?>
 			<br>
 		<?php if ( ! empty( $row['modifier_set_name'] ) ) : ?>

@@ -37,6 +37,13 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 	protected $token;
 
 	/**
+	 * Square customer IDs for card-on-file sources already verified this request.
+	 *
+	 * @var array<string,string>
+	 */
+	protected $verified_card_customers = array();
+
+	/**
 	 * A flag indicating whether logging is enabled or not.
 	 *
 	 * @var bool
@@ -97,8 +104,14 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 		$this->init_settings();
 
 		// Get setting values.
-		$this->title           = $this->get_option( 'title' );
-		$this->description     = $this->get_option( 'description' );
+		$this->title       = $this->get_option( 'title' );
+		$this->description = $this->get_option( 'description' );
+		if ( '' === trim( (string) $this->title ) ) {
+			$this->title = __( 'Credit card (Square)', 'woosquare' );
+		}
+		if ( '' === trim( (string) $this->description ) ) {
+			$this->description = __( 'Pay with your credit card via Square.', 'woosquare' );
+		}
 		$this->enabled         = $this->get_option( 'enabled' ) === 'yes' ? 'yes' : 'no';
 		$this->capture         = $this->get_option( 'capture' ) === 'yes' ? true : false;
 		$this->create_customer = $this->get_option( 'create_customer' ) === 'yes' ? true : false;
@@ -290,6 +303,9 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 
 			if ( ! empty( $square_id ) ) {
 				$customers = $this->get_cus( $square_id );
+			}
+			if ( isset( $customers->customer ) && ! $this->square_customer_record_belongs_to_user( $customers->customer, (int) $user->ID ) ) {
+				$customers = null;
 			}
 			if ( ! empty( $customers->customer->cards )
 				&& is_array( $customers->customer->cards )
@@ -532,7 +548,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 			array(
 				'headers'     => $headers,
 				'httpversion' => '1.0',
-				'sslverify'   => false,
+				'sslverify'   => true,
 				'timeout'     => 30,
 			)
 		);
@@ -744,7 +760,10 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 		}
 
 		if ( ! empty( $order_customer_id ) && ! empty( $square_customer_id ) ) {
-			update_user_meta( $order_customer_id, '_square_customer_id', $square_customer_id );
+			$bound_customer = $this->get_cus( $square_customer_id );
+			if ( ! empty( $bound_customer->customer ) && $this->square_customer_record_belongs_to_user( $bound_customer->customer, $order_customer_id ) ) {
+				update_user_meta( $order_customer_id, '_square_customer_id', $square_customer_id );
+			}
 		}
 		if ( ! empty( $order_customer_id ) && $this->is_square_card_on_file_id( $persistent_card_id ) ) {
 			update_user_meta( $order_customer_id, '_woos_plus_customer_card_id', $persistent_card_id );
@@ -789,6 +808,215 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 	}
 
 	/**
+	 * Load a Woo payment token only when it belongs to the logged-in customer and this gateway.
+	 * Guest checkout and other users' token ids are rejected. Renewal cron does not use this.
+	 *
+	 * @param int $token_id WooCommerce payment token id.
+	 * @return WC_Payment_Token|null
+	 */
+	protected function get_owned_checkout_payment_token( $token_id ) {
+		$token_id = absint( $token_id );
+		$user_id  = (int) get_current_user_id();
+		if ( ! $token_id || $user_id <= 0 || ! class_exists( 'WC_Payment_Tokens' ) ) {
+			return null;
+		}
+
+		$token = WC_Payment_Tokens::get( $token_id );
+		if ( ! $token || ! is_object( $token ) || ! method_exists( $token, 'get_user_id' ) ) {
+			return null;
+		}
+
+		if ( (int) $token->get_user_id() !== $user_id ) {
+			return null;
+		}
+
+		if ( method_exists( $token, 'get_gateway_id' ) && (string) $token->get_gateway_id() !== (string) $this->id ) {
+			return null;
+		}
+
+		return $token;
+	}
+
+	/**
+	 * Account email for a Woo user.
+	 *
+	 * @param int $user_id WooCommerce user ID.
+	 * @return string
+	 */
+	protected function get_account_email( $user_id ) {
+		$user = get_userdata( (int) $user_id );
+		if ( ! $user || empty( $user->user_email ) ) {
+			return '';
+		}
+		return strtolower( sanitize_email( $user->user_email ) );
+	}
+
+	/**
+	 * Whether a Square customer record is bound to a Woo user.
+	 * Email must match the account email, or reference_id must be that user ID.
+	 * Billing email and stored user meta are not proof of ownership.
+	 *
+	 * @param object $sq_customer Square customer object.
+	 * @param int    $user_id     WooCommerce user ID.
+	 * @return bool
+	 */
+	public function square_customer_record_belongs_to_user( $sq_customer, $user_id ) {
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 || empty( $sq_customer ) || ! is_object( $sq_customer ) ) {
+			return false;
+		}
+
+		$reference_id = ! empty( $sq_customer->reference_id ) ? (string) $sq_customer->reference_id : '';
+		if ( $reference_id === (string) $user_id ) {
+			return true;
+		}
+
+		$account_email = $this->get_account_email( $user_id );
+		$sq_email      = ! empty( $sq_customer->email_address ) ? strtolower( sanitize_email( $sq_customer->email_address ) ) : '';
+		return ( '' !== $account_email && $sq_email === $account_email );
+	}
+
+	/**
+	 * Remember the Square customer that owns a verified card-on-file.
+	 *
+	 * @param string $card_id     Card id.
+	 * @param string $customer_id Square customer id.
+	 * @return void
+	 */
+	protected function remember_verified_card_customer( $card_id, $customer_id ) {
+		if ( $this->is_square_card_on_file_id( $card_id ) && ! empty( $customer_id ) ) {
+			$this->verified_card_customers[ (string) $card_id ] = (string) $customer_id;
+		}
+	}
+
+	/**
+	 * Bind a card to the user via GET /v2/cards/{id}.
+	 * Accepts card reference_id or a Square customer bound to the account.
+	 * Does not trust _square_customer_id user meta.
+	 *
+	 * @param string $card_id Card id.
+	 * @param int    $user_id WooCommerce user ID.
+	 * @return bool
+	 */
+	protected function square_card_is_bound_to_user( $card_id, $user_id ) {
+		$user_id = (int) $user_id;
+		$details = $this->get_square_card_details( $card_id );
+		if ( empty( $details->card->id ) ) {
+			return false;
+		}
+
+		$card = $details->card;
+		if ( ! empty( $card->customer_id ) ) {
+			$this->remember_verified_card_customer( $card_id, $card->customer_id );
+		}
+
+		$reference_id = ! empty( $card->reference_id ) ? (string) $card->reference_id : '';
+		if ( $reference_id === (string) $user_id ) {
+			return true;
+		}
+
+		if ( empty( $card->customer_id ) ) {
+			return false;
+		}
+
+		$customer_object = $this->get_cus( $card->customer_id );
+		if ( empty( $customer_object->customer ) ) {
+			return false;
+		}
+
+		return $this->square_customer_record_belongs_to_user( $customer_object->customer, $user_id );
+	}
+
+	/**
+	 * Whether a Square card-on-file id belongs to the logged-in user.
+	 * Woo tokens are accepted only when Square also binds that card to the user.
+	 * Guests are handled separately. Does not run on scheduled renewals.
+	 *
+	 * @param string $card_id Square card id (ccof:).
+	 * @return bool
+	 */
+	protected function current_user_owns_square_card( $card_id ) {
+		$card_id = (string) $card_id;
+		$user_id = (int) get_current_user_id();
+		if ( $user_id <= 0 || ! $this->is_square_card_on_file_id( $card_id ) ) {
+			return false;
+		}
+
+		// Woo token rows are not proof. Square must bind the card to this account.
+		return $this->square_card_is_bound_to_user( $card_id, $user_id );
+	}
+
+	/**
+	 * Guest card-on-file created earlier in this checkout session.
+	 *
+	 * @param string $card_id Square card id.
+	 * @return bool
+	 */
+	protected function guest_checkout_card_is_allowed( $card_id ) {
+		if ( is_user_logged_in() || ! function_exists( 'WC' ) || ! WC()->session ) {
+			return false;
+		}
+
+		$expected = (string) WC()->session->get( 'woosquare_guest_card_ref' );
+		if ( strlen( $expected ) < 12 || ! $this->is_square_card_on_file_id( $card_id ) ) {
+			return false;
+		}
+
+		$details = $this->get_square_card_details( $card_id );
+		$actual  = ! empty( $details->card->reference_id ) ? (string) $details->card->reference_id : '';
+		if ( strlen( $actual ) !== strlen( $expected ) || ! hash_equals( $expected, $actual ) ) {
+			return false;
+		}
+
+		if ( ! empty( $details->card->customer_id ) ) {
+			$this->remember_verified_card_customer( $card_id, $details->card->customer_id );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether this checkout may charge a posted card-on-file id.
+	 *
+	 * @param string $card_id Square card id.
+	 * @return bool
+	 */
+	protected function checkout_may_charge_card_on_file( $card_id ) {
+		if ( ! $this->is_square_card_on_file_id( $card_id ) ) {
+			return false;
+		}
+		if ( $this->current_user_owns_square_card( $card_id ) ) {
+			return true;
+		}
+		return $this->guest_checkout_card_is_allowed( $card_id );
+	}
+
+	/**
+	 * Square customer id cached while verifying a card-on-file.
+	 *
+	 * @param string $card_id Card id.
+	 * @return string
+	 */
+	protected function verified_customer_for_card( $card_id ) {
+		$card_id = (string) $card_id;
+		return isset( $this->verified_card_customers[ $card_id ] ) ? (string) $this->verified_card_customers[ $card_id ] : '';
+	}
+
+	/**
+	 * Fail checkout when a posted saved card or token is not owned by the current user.
+	 *
+	 * @param WC_Order $order Order being paid.
+	 * @return array
+	 */
+	protected function reject_unowned_saved_card_payment( $order ) {
+		$order->update_status( 'failed', __( 'Saved card does not belong to the current customer.', 'woosquare' ) );
+		return array(
+			'result'   => 'failure',
+			'messages' => __( 'Unable to process payment. Please try again.', 'woosquare' ),
+		);
+	}
+
+	/**
 	 * Whether a stored Square customer identity matches the Woo order customer.
 	 * Rejects Instant Profiles (no email) unless reference_id matches the Woo user ID.
 	 *
@@ -806,21 +1034,18 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 			return false;
 		}
 
-		$sq_customer = $customer_object->customer;
-		$order_email = strtolower( sanitize_email( $order->get_billing_email() ) );
-		$sq_email    = ! empty( $sq_customer->email_address ) ? strtolower( (string) $sq_customer->email_address ) : '';
-
-		if ( ! empty( $sq_email ) && ! empty( $order_email ) ) {
-			return $sq_email === $order_email;
-		}
-
+		$sq_customer     = $customer_object->customer;
 		$woo_customer_id = (int) $order->get_customer_id();
-		$reference_id    = ! empty( $sq_customer->reference_id ) ? (string) $sq_customer->reference_id : '';
-		if ( $woo_customer_id && $reference_id === (string) $woo_customer_id ) {
-			return true;
+
+		// Logged-in: account email or reference_id. Typed billing email cannot adopt another customer.
+		if ( $woo_customer_id > 0 ) {
+			return $this->square_customer_record_belongs_to_user( $sq_customer, $woo_customer_id );
 		}
 
-		return false;
+		$order_email = strtolower( sanitize_email( $order->get_billing_email() ) );
+		$sq_email    = ! empty( $sq_customer->email_address ) ? strtolower( sanitize_email( $sq_customer->email_address ) ) : '';
+
+		return ( '' !== $sq_email && '' !== $order_email && $sq_email === $order_email );
 	}
 
 	/**
@@ -1126,8 +1351,16 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 	 * @return string|null The Square customer ID or null if not found.
 	 */
 	public function search_square_customer_by_email( $order ) {
-		$order_email = strtolower( sanitize_email( $order->get_billing_email() ) );
-		if ( empty( $order_email ) ) {
+		$order_email  = strtolower( sanitize_email( $order->get_billing_email() ) );
+		$lookup_email = $order_email;
+		$customer_id  = (int) $order->get_customer_id();
+
+		// Logged-in shoppers are matched by account email, never by a typed billing email.
+		if ( $customer_id > 0 ) {
+			$lookup_email = $this->get_account_email( $customer_id );
+		}
+
+		if ( empty( $lookup_email ) ) {
 			return null;
 		}
 
@@ -1138,7 +1371,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 			'query' => array(
 				'filter' => array(
 					'email_address' => array(
-						'exact' => $order_email,
+						'exact' => $lookup_email,
 					),
 				),
 			),
@@ -1150,7 +1383,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 				'method'      => 'POST',
 				'headers'     => $headers,
 				'httpversion' => '1.0',
-				'sslverify'   => false,
+				'sslverify'   => true,
 				'body'        => wp_json_encode( $customer_data ),
 			)
 		);
@@ -1165,8 +1398,8 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 			if ( empty( $candidate['id'] ) ) {
 				continue;
 			}
-			$candidate_email = ! empty( $candidate['email_address'] ) ? strtolower( (string) $candidate['email_address'] ) : '';
-			if ( empty( $candidate_email ) || $candidate_email !== $order_email ) {
+			$candidate_email = ! empty( $candidate['email_address'] ) ? strtolower( sanitize_email( $candidate['email_address'] ) ) : '';
+			if ( empty( $candidate_email ) || $candidate_email !== $lookup_email ) {
 				continue;
 			}
 			return $candidate['id'];
@@ -1192,10 +1425,18 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 		$billing_first    = sanitize_text_field( $order->get_billing_first_name() );
 		$billing_last     = sanitize_text_field( $order->get_billing_last_name() );
 
+		$square_email = sanitize_email( $order->get_billing_email() );
+		if ( (int) $order->get_customer_id() > 0 ) {
+			$account_email = $this->get_account_email( (int) $order->get_customer_id() );
+			if ( '' !== $account_email ) {
+				$square_email = $account_email;
+			}
+		}
+
 		$customer_data = array(
 			'given_name'    => ! empty( $shipping_first ) ? $shipping_first : $billing_first,
 			'family_name'   => ! empty( $shipping_last ) ? $shipping_last : $billing_last,
-			'email_address' => sanitize_email( $order->get_billing_email() ),
+			'email_address' => $square_email,
 			'address'       => $shipping_address,
 			'phone_number'  => sanitize_text_field( $order->get_billing_phone() ),
 			'reference_id'  => $order->get_customer_id() ? (string) $order->get_customer_id() : sanitize_text_field( __( 'Guest', 'woosquare' ) ),
@@ -1207,7 +1448,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 				'method'      => 'POST',
 				'headers'     => $headers,
 				'httpversion' => '1.0',
-				'sslverify'   => false,
+				'sslverify'   => true,
 				'body'        => wp_json_encode( $customer_data ),
 			)
 		);
@@ -1232,7 +1473,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 	public function update_order_with_square_customer_id( $order, $parent_order_id, $square_customer_id ) {
 		$order->update_meta_data( '_square_customer_id', $square_customer_id );
 
-		if ( $order->get_customer_id() ) {
+		if ( $order->get_customer_id() && $this->square_customer_matches_order( $square_customer_id, $order ) ) {
 			update_user_meta( $order->get_customer_id(), '_square_customer_id', $square_customer_id );
 		} elseif ( $parent_order_id ) {
 			$order->update_meta_data( '_square_customer_id', $square_customer_id );
@@ -1307,6 +1548,10 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 			$order = wc_get_order( $order_id );
 		}
 
+		if ( $this->is_square_card_on_file_id( $card_nonce ) && ! $this->checkout_may_charge_card_on_file( $card_nonce ) ) {
+			return $this->reject_unowned_saved_card_payment( $order );
+		}
+
 		if ( isset( $woocommerce_square_plus_settings['Send_customer_info'] ) && 'yes' === $woocommerce_square_plus_settings['Send_customer_info'] ) {
 			$first_name = version_compare( WC_VERSION, '3.0.0', '<' ) ? $order->billing_first_name : $order->get_billing_first_name();
 			$last_name  = version_compare( WC_VERSION, '3.0.0', '<' ) ? $order->billing_last_name : $order->get_billing_last_name();
@@ -1377,8 +1622,18 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 				&& is_numeric( $_POST['wc-square-recurring-payment-token'] )
 			) {
 				$token_id          = wc_clean( sanitize_text_field( wp_unslash( $_POST['wc-square-recurring-payment-token'] ) ) );
-				$wc_payment_tokens = WC_Payment_Tokens::get( $token_id );
-				$customer_card_id  = $wc_payment_tokens->get_token();
+				$wc_payment_tokens = $this->get_owned_checkout_payment_token( $token_id );
+				if ( ! $wc_payment_tokens ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
+				$customer_card_id = $wc_payment_tokens->get_token();
+				if ( $this->is_square_card_on_file_id( $customer_card_id ) && ! $this->checkout_may_charge_card_on_file( $customer_card_id ) ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
+				$verified_customer = $this->verified_customer_for_card( $customer_card_id );
+				if ( '' !== $verified_customer ) {
+					$square_customer_id = $verified_customer;
+				}
 
 				if ( $parent_order_id ) {
 					$parent_order->update_meta_data( '_woos_plus_customer_card_id', $customer_card_id );
@@ -1439,7 +1694,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 					}
 
 					if ( isset( $_POST[ 'wc-' . $this->id . '-payment-token' ] ) && 'new' === $_POST[ 'wc-' . $this->id . '-payment-token' ] ) {
-						if ( $allow_new_token ) {
+						if ( $allow_new_token && (int) get_current_user_id() > 0 ) {
 							$wc_payment_token = new WC_Payment_Token_CC();
 							$wc_payment_token->set_token( $customer_card_id );
 							$wc_payment_token->set_gateway_id( $this->id ); // `$this->id` references the gateway ID set in `__construct`
@@ -1464,11 +1719,42 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 				}
 			} elseif ( isset( $_POST['saved_cards'] ) && ! empty( $_POST['saved_cards'] ) ) {
 				$saved_cards = ( isset( $_POST['saved_cards'] ) ? sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) : '' );
+				if ( ! $this->checkout_may_charge_card_on_file( $saved_cards ) ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
+				$customer_card_id  = $saved_cards;
+				$verified_customer = $this->verified_customer_for_card( $saved_cards );
+				if ( '' !== $verified_customer ) {
+					$square_customer_id = $verified_customer;
+				}
+				// WP-1144: Ignore spoofed client-supplied Square customer ids.
+				if ( isset( $_POST['saved_cards_customer_id'] ) ) {
+					$posted_square_customer = sanitize_text_field( wp_unslash( $_POST['saved_cards_customer_id'] ) );
+					if ( '' !== $posted_square_customer && '' !== $verified_customer && $posted_square_customer !== $verified_customer ) {
+						return $this->reject_unowned_saved_card_payment( $order );
+					}
+					if ( '' !== $posted_square_customer && '' !== $square_customer_id && $posted_square_customer !== $square_customer_id ) {
+						return $this->reject_unowned_saved_card_payment( $order );
+					}
+				}
+				if ( ! empty( $square_customer_id ) && ! $this->square_customer_matches_order( $square_customer_id, $order ) ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
 				add_post_meta( $order_id, '_woos_plus_customer_card_id', $saved_cards );
-			} elseif ( isset( $_POST[ 'wc-' . $this->id . '-payment-token' ] ) && ! empty( $_POST['issavedtoken'] ) ) {
+			} elseif ( isset( $_POST[ 'wc-' . $this->id . '-payment-token' ] ) && ! empty( $_POST['issavedtoken'] ) && 'new' !== $_POST[ 'wc-' . $this->id . '-payment-token' ] ) {
 				$token_id          = wc_clean( sanitize_text_field( wp_unslash( $_POST[ 'wc-' . $this->id . '-payment-token' ] ) ) );
-				$wc_payment_tokens = WC_Payment_Tokens::get( $token_id );
-				$customer_card_id  = $wc_payment_tokens->get_token();
+				$wc_payment_tokens = $this->get_owned_checkout_payment_token( $token_id );
+				if ( ! $wc_payment_tokens ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
+				$customer_card_id = $wc_payment_tokens->get_token();
+				if ( $this->is_square_card_on_file_id( $customer_card_id ) && ! $this->checkout_may_charge_card_on_file( $customer_card_id ) ) {
+					return $this->reject_unowned_saved_card_payment( $order );
+				}
+				$verified_customer = $this->verified_customer_for_card( $customer_card_id );
+				if ( '' !== $verified_customer ) {
+					$square_customer_id = $verified_customer;
+				}
 				if ( $parent_order_id ) {
 					$parent_order->update_meta_data( '_woos_plus_customer_card_id', $customer_card_id );
 				} else {
@@ -1496,7 +1782,14 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 					}
 				}
 				if ( ! $this->is_square_card_on_file_id( $persistent_card_id ) && ! empty( $_POST['saved_cards'] ) ) {
-					$persistent_card_id = sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) );
+					$posted_saved_card = sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) );
+					if ( $this->checkout_may_charge_card_on_file( $posted_saved_card ) ) {
+						$persistent_card_id = $posted_saved_card;
+						$verified_customer  = $this->verified_customer_for_card( $posted_saved_card );
+						if ( '' !== $verified_customer ) {
+							$square_customer_id = $verified_customer;
+						}
+					}
 				}
 
 				$change_subs   = is_array( $subscriptions ) ? $subscriptions : array();
@@ -1556,24 +1849,23 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 				}
 
 				$fields = array();
-				if ( isset( $_POST['square_customerid'] ) && ! empty( $_POST['square_customerid'] ) ) {
-					// Unsanitize and sanitize as needed.
-					$customer_id = sanitize_text_field( wp_unslash( $_POST['square_customerid'] ) );
 
-					// Assign the sanitized customer_id to the fields array.
-					$fields['customer_id'] = $customer_id;
-				}
-
-				if ( ! empty( $_POST['saved_cards'] ) && empty( $_POST[ 'square_plus' . get_transient( 'is_sandbox' ) . 'sq-card-saved' ] ) ) {
-					$fields['source_id'] = isset( $_POST['saved_cards'] ) ? sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) : '';
-					$order->add_meta_data( '_woos_plus_customer_card_id', sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) );
-					$order->update_meta_data( '_woos_plus_source_id', sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) );
-					if ( $parent_order_id ) {
-						$parent_order->update_meta_data( '_woos_plus_customer_card_id', sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) );
+				$posted_saved_card = isset( $_POST['saved_cards'] ) ? sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) : '';
+				if ( ! empty( $posted_saved_card ) && empty( $_POST[ 'square_plus' . get_transient( 'is_sandbox' ) . 'sq-card-saved' ] ) ) {
+					if ( ! $this->checkout_may_charge_card_on_file( $posted_saved_card ) ) {
+						return $this->reject_unowned_saved_card_payment( $order );
 					}
-					$user_id               = get_current_user_id();
-					$_square_customer_id   = get_user_meta( $user_id, '_square_customer_id', true );
-					$fields['customer_id'] = $_square_customer_id;
+					$fields['source_id'] = $posted_saved_card;
+					$order->add_meta_data( '_woos_plus_customer_card_id', $posted_saved_card );
+					$order->update_meta_data( '_woos_plus_source_id', $posted_saved_card );
+					if ( $parent_order_id ) {
+						$parent_order->update_meta_data( '_woos_plus_customer_card_id', $posted_saved_card );
+					}
+					$verified_customer = $this->verified_customer_for_card( $posted_saved_card );
+					if ( '' !== $verified_customer ) {
+						$square_customer_id = $verified_customer;
+					}
+					$fields['customer_id'] = $square_customer_id;
 				} else {
 					$order->update_meta_data( '_woos_plus_source_id', $card_nonce );
 					$fields['source_id'] = $card_nonce;
@@ -1597,6 +1889,9 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 					|| ( isset( $_POST['_wcf_flow_id'] ) && is_numeric( $_POST['_wcf_flow_id'] ) && isset( $_POST['_wcf_checkout_id'] ) && is_numeric( $_POST['_wcf_checkout_id'] ) && empty( $_POST['saved_cards'] ) )
 				) {
 
+					if ( $this->is_square_card_on_file_id( $customer_card_id ) && ! $this->checkout_may_charge_card_on_file( $customer_card_id ) ) {
+						return $this->reject_unowned_saved_card_payment( $order );
+					}
 					$fields['source_id'] = $customer_card_id;
 					$persistent_card_id  = $this->resolve_persistent_recurring_card_id( $customer_card_id, $square_customer_id );
 					if ( $this->is_square_card_on_file_id( $persistent_card_id ) ) {
@@ -1608,8 +1903,12 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 							$parent_order->save();
 						}
 					}
-					// Get the Square customer ID from the order meta data.
-					$square_customer_id    = $order->get_meta( '_square_customer_id', true );
+					$verified_customer = $this->verified_customer_for_card( $customer_card_id );
+					if ( '' !== $verified_customer ) {
+						$square_customer_id = $verified_customer;
+					} elseif ( empty( $square_customer_id ) ) {
+						$square_customer_id = $order->get_meta( '_square_customer_id', true );
+					}
 					$fields['customer_id'] = $square_customer_id;
 				}
 
@@ -1623,21 +1922,8 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 
 				// need to add order creation function and get the order id.
 				// order sync must be used in live environment ..
-				if ( get_option( 'woo_square_customer_sync_square_order_sync' ) === '1' ) {
-					$user_id                     = $order->get_customer_id();
-					$resolved_square_customer_id = $square_customer_id;
-					if ( empty( $user_id ) ) {
-						// For guest checkout, use the Square customer ID we already have.
-						$_square_customer_id = $resolved_square_customer_id;
-					} else {
-						$_square_customer_id = get_user_meta( $user_id, '_square_customer_id', true );
-						if ( ! empty( $_square_customer_id ) ) {
-							$resolved_square_customer_id = $_square_customer_id;
-						}
-					}
-					if ( ! empty( $resolved_square_customer_id ) ) {
-						$fields['customer_id'] = $resolved_square_customer_id;
-					}
+				if ( get_option( 'woo_square_customer_sync_square_order_sync' ) === '1' && ! empty( $square_customer_id ) ) {
+					$fields['customer_id'] = $square_customer_id;
 				}
 
 				if ( ( function_exists( 'square_order_sync_add_on' ) && ! isset( $_POST['funnel_order'] ) ) ||
@@ -1658,6 +1944,9 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 
 				$selected_saved_card_id = isset( $_POST['saved_cards'] ) ? sanitize_text_field( wp_unslash( $_POST['saved_cards'] ) ) : '';
 				if ( ! empty( $selected_saved_card_id ) ) {
+					if ( ! $this->checkout_may_charge_card_on_file( $selected_saved_card_id ) ) {
+						return $this->reject_unowned_saved_card_payment( $order );
+					}
 					$fields['source_id'] = $selected_saved_card_id;
 					if ( $this->is_square_card_on_file_id( $selected_saved_card_id ) ) {
 						$order->update_meta_data( '_woos_plus_customer_card_id', $selected_saved_card_id );
@@ -1667,17 +1956,21 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 							$parent_order->update_meta_data( '_woos_plus_source_id', $selected_saved_card_id );
 						}
 					}
-					$fields['customer_id'] = isset( $_POST['square_customerid'] ) ? sanitize_text_field( wp_unslash( $_POST['square_customerid'] ) ) : $square_customer_id;
+					$verified_customer = $this->verified_customer_for_card( $selected_saved_card_id );
+					if ( '' !== $verified_customer ) {
+						$square_customer_id = $verified_customer;
+					}
+					$fields['customer_id'] = $square_customer_id;
 				}
 
 				if ( isset( $_POST['funnel_order'] ) && ! empty( $_POST['funnel_order'] ) ) {
 					$fields['source_id']   = $card_nonce;
-					$fields['customer_id'] = isset( $_POST['square_customerid'] ) ? sanitize_text_field( wp_unslash( $_POST['square_customerid'] ) ) : $square_customer_id;
+					$fields['customer_id'] = $square_customer_id;
 				}
 				if ( isset( $fields['source_id'] ) && ! empty( $fields['source_id'] ) ) {
 					$order->update_meta_data( '_woos_plus_source_id', sanitize_text_field( (string) $fields['source_id'] ) );
 				}
-				$order->update_meta_data( '_woos_plus_customer_id', isset( $_POST['square_customerid'] ) ? sanitize_text_field( wp_unslash( $_POST['square_customerid'] ) ) : $square_customer_id );
+				$order->update_meta_data( '_woos_plus_customer_id', $square_customer_id );
 
 				if ( function_exists( 'redeem_loyalty_reward' ) ) {
 					/**
@@ -1764,8 +2057,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 
 				if ( isset( $transaction_data->payment->id ) && 'CAPTURED' === $transaction_data->payment->card_details->status ) {
 					$transaction_id = $transaction_data->payment->id;
-					$order->add_meta_data( 'woosquare_transaction_id', $transaction_id );
-					$order->add_meta_data( '_transaction_id', $transaction_id );
+					woosquare_set_order_square_payment_id( $order, $transaction_id );
 					$order->add_meta_data( 'woosquare_transaction_location_id', $location_id );
 					if ( ! empty( $transaction_data->payment->order_id ) ) {
 						$this->persist_square_order_id( $order, $transaction_data->payment->order_id );
@@ -1836,8 +2128,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 					// Store captured value.
 					$transaction_id = $transaction_data->payment->id;
 					$order->update_meta_data( '_square_charge_captured', 'no' );
-					$order->add_meta_data( 'woosquare_transaction_id', $transaction_id, true );
-					$order->add_meta_data( '_transaction_id', $transaction_id );
+					woosquare_set_order_square_payment_id( $order, $transaction_id );
 					$order->add_meta_data( 'woosquare_transaction_location_id', $location_id );
 
 					// Mark as on-hold.
@@ -2091,8 +2382,11 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 		$upsell_product_id = $order->get_meta( 'upsell_square_product_id', true );
 
 		if ( ! $order || ! $trans_id ) {
-			if ( $order->get_meta( '_cartflows_offer', true ) === 'yes' ) {
-				$trans_id = $order->get_meta( '_transaction_id', true );
+			if ( $order && 'yes' === $order->get_meta( '_cartflows_offer', true ) ) {
+				$trans_id = (string) $order->get_meta( '_transaction_id_upsell_downsell', true );
+				if ( '' === $trans_id ) {
+					$trans_id = (string) $order->get_transaction_id();
+				}
 			} else {
 				return false;
 			}
@@ -2341,8 +2635,7 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 
 					if ( isset( $transaction_data->payment->id ) && 'CAPTURED' === $transaction_data->payment->card_details->status ) {
 						$transaction_id = $transaction_data->payment->id;
-						$pre_order->add_meta_data( 'woosquare_transaction_id', $transaction_id );
-						$pre_order->add_meta_data( '_transaction_id', $transaction_id );
+						woosquare_set_order_square_payment_id( $pre_order, $transaction_id );
 						$pre_order->add_meta_data( 'woosquare_transaction_location_id', $location_id );
 
 						// if sandbox enable add sandbox prefix.
@@ -2420,12 +2713,20 @@ class WooSquare_Plus_Gateway extends WC_Payment_Gateway {
 $activate_modules_woosquare_plus = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), true );
 if ( isset( $activate_modules_woosquare_plus['woosquare_payment']['module_activate'] ) && true === $activate_modules_woosquare_plus['woosquare_payment']['module_activate'] ) {
 	if ( ! isset( $_GET['wfacp_id'] ) ) { // phpcs:ignore
-		include 'class-woosquaregooglepay-gateway.php';
-		include 'class-woosquareafterpay-gateway.php';
-		include 'class-woosquarecashapp-gateway.php';
-		include 'squareplusgiftcardcoupen-class.php';
-		include 'class-woosquareachpayment-gateway.php';
-		include 'class-woosquareapplepay-gateway.php';
-		include 'class-woosquarepos-gateway.php';
+		$woosquare_gateway_includes = array(
+			'class-woosquaregooglepay-gateway.php',
+			'class-woosquareafterpay-gateway.php',
+			'class-woosquarecashapp-gateway.php',
+			'squareplusgiftcardcoupen-class.php',
+			'class-woosquareachpayment-gateway.php',
+			'class-woosquareapplepay-gateway.php',
+			'class-woosquarepos-gateway.php',
+		);
+		foreach ( $woosquare_gateway_includes as $gateway_include ) {
+			$gateway_path = __DIR__ . '/' . $gateway_include;
+			if ( file_exists( $gateway_path ) ) {
+				include $gateway_path;
+			}
+		}
 	}
 }

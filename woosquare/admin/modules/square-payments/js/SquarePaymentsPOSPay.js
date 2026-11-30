@@ -123,7 +123,7 @@ jQuery(document).ready(function() {
 										alert('sssssss');
 									}) */
 									
-								if(response_json.result_info.checkout.status == 'COMPLETED'){
+								if(response_json && response_json.result_info && response_json.result_info.checkout && response_json.result_info.checkout.status == 'COMPLETED'){
 									clearInterval(refreshId);
 									jQuery('form.woocommerce-checkout, form.wc-block-checkout__form, form#order_review').append( '<input type="hidden" class="term_checkout_status" name="term_checkout_status" value="' + response_json.result_info.checkout.status + '" />' );
 										jQuery('form.woocommerce-checkout, form.wc-block-checkout__form, form#order_review').append( '<input type="hidden" class="term_checkout_app_id" name="term_checkout_app_id" value="' + response_json.result_info.checkout.app_id + '" />' );

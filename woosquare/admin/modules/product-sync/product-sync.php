@@ -529,7 +529,7 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 	 */
 	function woo_square_add_category( $category_id ) {
 		if ( session_status() === PHP_SESSION_NONE ) {
-			session_start();
+			woosquare_maybe_start_session();
 		}
 		$sync_on_add_edit = get_option( 'sync_on_add_edit', $default = false );
 		if ( '1' === $sync_on_add_edit ) {
@@ -579,7 +579,7 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 	 */
 	function woo_square_edit_category( $category_id ) {
 		if ( session_status() === PHP_SESSION_NONE ) {
-			session_start();
+			woosquare_maybe_start_session();
 		}
 		$sync_on_add_edit = get_option( 'sync_on_add_edit', $default = false );
 		if ( '1' === $sync_on_add_edit ) {
@@ -646,7 +646,7 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 		$woo_product_delete_log_transientt = get_transient( 'woo_product_delete_log_transient' );
 
 		if ( session_status() === PHP_SESSION_NONE ) {
-			session_start();
+			woosquare_maybe_start_session();
 		}
 		$sync_on_add_edit = get_option( 'sync_on_add_edit', $default = false );
 		delete_option( "is_square_sync_{$category_id}" );
@@ -835,11 +835,12 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 			wp_die();
 		}
 
-		// Sanitize and decode the batch input data.
-		$batch_data = sanitize_text_field( wp_unslash( $_POST['batch'] ) );
-		$batch      = json_decode( $batch_data, true );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON must preserve HTML in product descriptions.
+		$batch = class_exists( 'WooSquare_Utils' )
+			? WooSquare_Utils::decode_product_sync_json_array( wp_unslash( $_POST['batch'] ) )
+			: json_decode( wp_unslash( $_POST['batch'] ), true );
 
-		if ( empty( $batch ) ) {
+		if ( empty( $batch ) || ! is_array( $batch ) ) {
 			wp_send_json_error( array( 'error' => 'Invalid batch data!' ) );
 			wp_die();
 		}
@@ -847,9 +848,15 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 		$processed = array();
 
 		foreach ( $batch as $square_product ) {
+			if ( ! is_array( $square_product ) ) {
+				continue;
+			}
+			if ( class_exists( 'WooSquare_Utils' ) ) {
+				WooSquare_Utils::normalize_sync_product_description_array( $square_product );
+			}
 			$result      = process_single_square_product( $square_product );
 			$processed[] = array(
-				'id'     => $square_product['id'],
+				'id'     => isset( $square_product['id'] ) ? $square_product['id'] : '',
 				'status' => $result,
 			);
 		}
@@ -870,18 +877,28 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 	 * @return void
 	 */
 	function auto_sync_cron_job() {
-		if ( '1' === get_option( 'woo_square_auto_sync' ) ) {
-			update_option( 'woo_square_auto_sync_' . gmdate( 'Y-m-d H:i:s' ), '' );
-			// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- Long-running cron sync needs unlimited execution time.
-			set_time_limit( 0 );
+		if ( '1' !== get_option( 'woo_square_auto_sync' ) ) {
+			return;
+		}
 
-			if ( ! get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ) ) {
-				return;
-			}
+		if ( ! get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ) ) {
+			return;
+		}
 
-			update_option( 'woo_square_running_sync', true );
-			update_option( 'woo_square_running_sync_time', time() );
+		// WSSS-428: Skip when another sync is still within the max running window.
+		if ( get_option( 'woo_square_running_sync' ) && ( time() - (int) get_option( 'woo_square_running_sync_time' ) ) < (int) WOO_SQUARE_MAX_SYNC_TIME ) {
+			return;
+		}
 
+		update_option( 'woo_square_last_auto_sync_at', time(), false );
+
+		// phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- Long-running cron sync needs unlimited execution time.
+		set_time_limit( 0 );
+
+		update_option( 'woo_square_running_sync', true );
+		update_option( 'woo_square_running_sync_time', time() );
+
+		try {
 			$woo_square_location_id = get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) );
 			delete_transient( $woo_square_location_id . 'transient_getSquareItems' );
 
@@ -890,13 +907,11 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 			if ( get_option( 'woo_square_merging_option' ) === '1' ) { // From Woo To Square.
 				$square_synchronizer = new WooToSquareSynchronizer( $square );
 				$square_synchronizer->sync_from_woo_to_square();
-
 			} elseif ( get_option( 'woo_square_merging_option' ) === '2' ) { // From Square To Woo.
-
 				$square_synchronizer = new SquareToWooSynchronizer( $square );
 				$square_synchronizer->sync_from_square_to_woo();
-
 			}
+		} finally {
 			update_option( 'woo_square_running_sync', false );
 			update_option( 'woo_square_running_sync_time', 0 );
 		}

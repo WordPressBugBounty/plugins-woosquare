@@ -230,6 +230,9 @@ class Woosquare_Payment_Block extends AbstractPaymentMethodType {
 			if ( ! empty( $square_id ) ) {
 				$customers = $woosquare_plus_gateway->get_cus( $square_id );
 			}
+			if ( isset( $customers->customer ) && ! $woosquare_plus_gateway->square_customer_record_belongs_to_user( $customers->customer, (int) $user->ID ) ) {
+				$customers = null;
+			}
 		}
 		$html   .= '<fieldset class="wooSquare-checkout">';
 		$allowed = array(

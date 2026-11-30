@@ -261,13 +261,13 @@
 							</p>
 						</div>
 						<?php } ?>
-						<input type="hidden" name="woosquare_setting_nonce" value="<?php echo esc_attr( wp_create_nonce( 'woosquare-setting-nonce' ) ); ?>" />
 						<form class="locationWrap" method="post" <?php if ( $currency_mismatch_flag ) : ?>
 							style="opacity:0.5;pointer-events:none;" 
 							<?php
 						endif;
 																	?>
 						>
+							<input type="hidden" name="woosquare_setting_nonce" value="<?php echo esc_attr( wp_create_nonce( 'woosquare-setting-nonce' ) ); ?>" />
 							<input type="hidden" value="1" name="woo_square_settings" />
 
 							<div class="locationhold">

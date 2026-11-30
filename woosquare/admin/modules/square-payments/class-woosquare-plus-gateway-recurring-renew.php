@@ -319,9 +319,6 @@ class WooSquare_Plus_Gateway_Recurring_Renew extends WooSquare_Plus_Gateway {
 						$parent_transaction_id = $parent_order->get_transaction_id();
 					}
 					if ( empty( $parent_transaction_id ) ) {
-						$parent_transaction_id = $parent_order->get_meta( '_transaction_id', true );
-					}
-					if ( empty( $parent_transaction_id ) ) {
 						$parent_transaction_id = $parent_order->get_meta( '_wcsr_square_transaction_id', true );
 					}
 
@@ -362,9 +359,6 @@ class WooSquare_Plus_Gateway_Recurring_Renew extends WooSquare_Plus_Gateway {
 						$parent_transaction_id = $parent_order->get_meta( 'woosquare_transaction_id', true );
 						if ( empty( $parent_transaction_id ) ) {
 							$parent_transaction_id = $parent_order->get_transaction_id();
-						}
-						if ( empty( $parent_transaction_id ) ) {
-							$parent_transaction_id = $parent_order->get_meta( '_transaction_id', true );
 						}
 						if ( empty( $parent_transaction_id ) ) {
 							$parent_transaction_id = $parent_order->get_meta( '_wcsr_square_transaction_id', true );
@@ -689,8 +683,7 @@ class WooSquare_Plus_Gateway_Recurring_Renew extends WooSquare_Plus_Gateway {
 
 						if ( isset( $transaction_data->payment->id ) && 'CAPTURED' === $transaction_data->payment->card_details->status ) {
 									$transaction_id = $transaction_data->payment->id;
-									$renewal_order->add_meta_data( 'woosquare_transaction_id', $transaction_id );
-									$renewal_order->add_meta_data( '_transaction_id', $transaction_id );
+									woosquare_set_order_square_payment_id( $renewal_order, $transaction_id );
 									$renewal_order->add_meta_data( 'woosquare_transaction_location_id', $location_id );
 									// if sandbox enable add sandbox prefix.
 									$sandbox_prefix = 'sandbox' === get_transient( 'is_sandbox' ) ? 'through sandbox' : '';
@@ -815,8 +808,7 @@ class WooSquare_Plus_Gateway_Recurring_Renew extends WooSquare_Plus_Gateway {
 
 											if ( isset( $retry_transaction_data->payment->id ) && 'CAPTURED' === $retry_transaction_data->payment->card_details->status ) {
 												$transaction_id = $retry_transaction_data->payment->id;
-												$renewal_order->add_meta_data( 'woosquare_transaction_id', $transaction_id );
-												$renewal_order->add_meta_data( '_transaction_id', $transaction_id );
+												woosquare_set_order_square_payment_id( $renewal_order, $transaction_id );
 												$renewal_order->add_meta_data( 'woosquare_transaction_location_id', $location_id );
 												$sandbox_prefix = 'sandbox' === get_transient( 'is_sandbox' ) ? 'through sandbox' : '';
 												// translators: %1$s is the prefix, %2$s is the transaction ID.
@@ -844,4 +836,16 @@ class WooSquare_Plus_Gateway_Recurring_Renew extends WooSquare_Plus_Gateway {
 	}
 }
 
-$instance = new WooSquare_Plus_Gateway_Recurring_Renew();
+/**
+ * WP-1161: Bootstrap renewal gateway on init (after textdomain load), not at file include during plugins_loaded.
+ */
+add_action(
+	'init',
+	static function () {
+		if ( ! class_exists( 'WooSquare_Plus_Gateway_Recurring_Renew' ) ) {
+			return;
+		}
+		new WooSquare_Plus_Gateway_Recurring_Renew();
+	},
+	20
+);

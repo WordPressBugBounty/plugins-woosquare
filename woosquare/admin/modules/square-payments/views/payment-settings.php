@@ -48,26 +48,7 @@
 			<form action="<?php echo esc_url( get_admin_url() ); ?>admin-post.php" method="post">
 				<input type="hidden" name="action" value="add_foobar">
 				<?php
-				if ( ! empty( $square_payment_settin ) ) {
-
-					$unserialize_array = $square_payment_settin;
-
-				} else {
-
-					$unserialize_array = array(
-						'enabled'            => 'no',
-						'title'              => 'Credit card (Square)',
-						'description'        => 'Pay with your credit card via Square.',
-						'capture'            => 'no',
-						'create_customer'    => 'no',
-						'google_pay' . get_transient( 'is_sandbox' ) . '_enabled' => 'no',
-						'gift_card_enabled'  => 'no',
-						'after_pay_enabled'  => 'no',
-						'cash_app_pay' . get_transient( 'is_sandbox' ) . '_enabled' => 'no',
-						'Send_customer_info' => 'no',
-						'logging'            => 'no',
-					);
-				}
+				$unserialize_array = is_array( $square_payment_settin ) ? $square_payment_settin : array();
 				?>
 
 				<div class="formWrap">

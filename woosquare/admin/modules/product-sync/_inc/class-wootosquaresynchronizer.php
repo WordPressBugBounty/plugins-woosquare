@@ -106,6 +106,124 @@ class WooToSquareSynchronizer {
 	}
 
 	/**
+	 * Per-attachment Square image map stored on the product (WSSS-428).
+	 *
+	 * @param int $product_id Product ID.
+	 * @return array
+	 */
+	private function get_image_square_map( $product_id ) {
+		$map = get_post_meta( (int) $product_id, '_woosquare_img_square_map', true );
+		return is_array( $map ) ? $map : array();
+	}
+
+	/**
+	 * Store attachment → Square image mapping on the product.
+	 *
+	 * @param int    $product_id    Product ID.
+	 * @param int    $attachment_id Attachment ID.
+	 * @param string $square_id     Square image id.
+	 * @param string $fingerprint   Content fingerprint.
+	 * @return void
+	 */
+	private function set_image_square_map_entry( $product_id, $attachment_id, $square_id, $fingerprint ) {
+		$attachment_id = absint( $attachment_id );
+		$product_id    = (int) $product_id;
+		if ( ! $product_id || ! $attachment_id || empty( $square_id ) ) {
+			return;
+		}
+		$map                            = $this->get_image_square_map( $product_id );
+		$map[ (string) $attachment_id ] = array(
+			'square_id'   => (string) $square_id,
+			'fingerprint' => (string) $fingerprint,
+		);
+		update_post_meta( $product_id, '_woosquare_img_square_map', $map );
+	}
+
+	/**
+	 * Lightweight fingerprint for skip-unchanged-upload checks.
+	 *
+	 * @param int    $attachment_id Attachment ID.
+	 * @param string $image_file    File path.
+	 * @return string
+	 */
+	private function get_attachment_image_fingerprint( $attachment_id, $image_file ) {
+		$file = $image_file;
+		if ( empty( $file ) && $attachment_id > 0 ) {
+			$file = get_attached_file( absint( $attachment_id ) );
+		}
+		if ( empty( $file ) || ! is_readable( $file ) ) {
+			return '';
+		}
+		$size  = filesize( $file );
+		$mtime = filemtime( $file );
+		if ( false === $size || false === $mtime ) {
+			return '';
+		}
+		return md5( absint( $attachment_id ) . '|' . (string) $size . '|' . (string) $mtime );
+	}
+
+	/**
+	 * When mapping matches and file unchanged, return existing Square image id (skip upload).
+	 *
+	 * @param int    $product_id    Product ID.
+	 * @param int    $attachment_id Attachment ID.
+	 * @param string $image_file    File path.
+	 * @return string|false Square image id or false to upload.
+	 */
+	private function get_existing_square_image_if_unchanged( $product_id, $attachment_id, $image_file ) {
+		$attachment_id = absint( $attachment_id );
+		if ( ! $attachment_id ) {
+			return false;
+		}
+		$map = $this->get_image_square_map( $product_id );
+		$key = (string) $attachment_id;
+		if ( empty( $map[ $key ]['square_id'] ) ) {
+			return false;
+		}
+		$fingerprint = $this->get_attachment_image_fingerprint( $attachment_id, $image_file );
+		if ( '' === $fingerprint ) {
+			return false;
+		}
+		$stored = isset( $map[ $key ]['fingerprint'] ) ? (string) $map[ $key ]['fingerprint'] : '';
+		if ( '' !== $stored && hash_equals( $stored, $fingerprint ) ) {
+			return (string) $map[ $key ]['square_id'];
+		}
+		return false;
+	}
+
+	/**
+	 * Rebuild square_gallery_img_ids from current gallery attachments + map (compact, one row).
+	 *
+	 * @param int $product_woo_id Product ID.
+	 * @return void
+	 */
+	private function reconcile_square_gallery_img_ids_from_map( $product_woo_id ) {
+		$product_woo_id = (int) $product_woo_id;
+		$gallery        = get_post_meta( $product_woo_id, '_product_image_gallery', true );
+		if ( empty( $gallery ) ) {
+			delete_post_meta( $product_woo_id, 'square_gallery_img_ids' );
+			return;
+		}
+		$attachment_ids = array_filter( array_map( 'absint', explode( ',', (string) $gallery ) ) );
+		$map            = $this->get_image_square_map( $product_woo_id );
+		$square_ids     = array();
+		foreach ( $attachment_ids as $aid ) {
+			$key = (string) $aid;
+			if ( empty( $map[ $key ]['square_id'] ) ) {
+				continue;
+			}
+			$sid = (string) $map[ $key ]['square_id'];
+			if ( ! in_array( $sid, $square_ids, true ) ) {
+				$square_ids[] = $sid;
+			}
+		}
+		delete_post_meta( $product_woo_id, 'square_gallery_img_ids' );
+		if ( ! empty( $square_ids ) ) {
+			update_post_meta( $product_woo_id, 'square_gallery_img_ids', $square_ids );
+		}
+	}
+
+	/**
 	 * Syncs a WooCommerce product's payment reporting information with Square.
 	 *
 	 * This function checks if a product's SKU exists in Square. If it does not, the product is added to Square's catalog.
@@ -286,14 +404,23 @@ class WooToSquareSynchronizer {
 			$product_ids                         = $woo_square_listsaved_products_wooco;
 		}
 
-		/* get all products from woocommerce */
-		$args = array(
-			'post_type'      => 'product',
-			'posts_per_page' => $posts_per_page,
-			'include'        => $product_ids,
-		);
-
-		$woocommerce_products = get_posts( $args );
+		$woocommerce_products = array();
+		if ( count( $product_ids ) > 1 ) {
+			$args                 = array(
+				'post_type'      => 'product',
+				'posts_per_page' => $posts_per_page,
+				'include'        => $product_ids,
+				'fields'         => 'ids',
+			);
+			$product_id_list      = get_posts( $args );
+			$woocommerce_products = array();
+			foreach ( $product_id_list as $pid ) {
+				$post_obj = get_post( $pid );
+				if ( $post_obj ) {
+					$woocommerce_products[] = $post_obj;
+				}
+			}
+		}
 
 		if ( 0 === $woo_square_sync_preference && 1 === $woo_square_auto_sync ) {
 			if ( empty( $woo_square_listsaved_products_wooco ) ) {
@@ -376,7 +503,7 @@ class WooToSquareSynchronizer {
 
 				if ( ! empty( $modifier_value ) ) {
 
-					session_start();
+					woosquare_maybe_start_session();
 
 					$_SESSION['productid'] = $woocommerce_product->ID;
 
@@ -612,7 +739,7 @@ class WooToSquareSynchronizer {
 																);
 																$update = 'update';
 																$wpdb->$update( $wpdb->prefix . 'woosquare_modifier', $data, array( 'modifier_id' => $modifier_id->modifier_id ), $format, array( '%d' ) );
-																session_start();
+																woosquare_maybe_start_session();
 																$_SESSION['modifier_id']   = $modifier_id->modifier_id;
 																$_SESSION['modifier_slug'] = $modifier_id->modifier_slug;
 											}
@@ -907,7 +1034,7 @@ class WooToSquareSynchronizer {
 									$modifier_id->modifier_id
 										)
 									);
-									session_start();
+									woosquare_maybe_start_session();
 									$_SESSION['modifier_id']   = $modifier_id->modifier_id;
 									$_SESSION['modifier_slug'] = $modifier_id->modifier_slug;
 
@@ -1888,18 +2015,27 @@ class WooToSquareSynchronizer {
 
 						foreach ( $exist_in_square->variations as $variation_upd ) {
 							foreach ( $data['variations'] as $ky => $variation_data ) {
-								if ( $variation_upd->sku === $variation_data['sku'] || $variation_upd->item_variation_data->sku === $variation_data['sku'] ) {
+								$variation_upd_sku = '';
+								if ( isset( $variation_upd->sku ) ) {
+									$variation_upd_sku = $variation_upd->sku;
+								} elseif ( isset( $variation_upd->item_variation_data->sku ) ) {
+									$variation_upd_sku = $variation_upd->item_variation_data->sku;
+								}
+								if ( '' === $variation_upd_sku || ! isset( $variation_data['sku'] ) || $variation_upd_sku !== $variation_data['sku'] ) {
+									continue;
+								}
 
+								if ( isset( $variation_upd->id ) ) {
 									$variation_ids[ $variation_data['sku'] ] = $variation_upd->id;
+								}
 
-									if ( empty( $_SESSION ) ) {
-										if ( 1 === $sync_on_add_edit ) {
-											if ( ! empty( $woosquare_pro_edit_fields ) && ! in_array( 'price', $woosquare_pro_edit_fields, true ) ) {
+								if ( empty( $_SESSION ) ) {
+									if ( 1 === $sync_on_add_edit ) {
+										if ( ! empty( $woosquare_pro_edit_fields ) && ! in_array( 'price', $woosquare_pro_edit_fields, true ) && isset( $variation_upd->price_money->amount ) ) {
 
-												$variation_data['price_money']['amount']        = $variation_upd->price_money->amount;
-												$variation_data['price_money']['currency_code'] = get_woocommerce_currency();
-												$data['variations'][ $ky ]                      = $variation_data;
-											}
+											$variation_data['price_money']['amount']        = $variation_upd->price_money->amount;
+											$variation_data['price_money']['currency_code'] = get_woocommerce_currency();
+											$data['variations'][ $ky ]                      = $variation_data;
 										}
 									}
 								}
@@ -2341,7 +2477,7 @@ class WooToSquareSynchronizer {
 												// make the response equal image response to be logged in error.
 												// message field.
 												if ( true !== $var_result ) {
-													400 === $http_status;
+													$http_status  = 400;
 													$var_response = $var_result;
 												}
 											}
@@ -2392,16 +2528,15 @@ class WooToSquareSynchronizer {
 						}
 
 						if ( $upload_image ) {
+							$product_square_id = isset( $response['id'] ) ? $response['id'] : $product_square_id;
 							if ( has_post_thumbnail( $product->ID ) ) {
-								$product_square_id = $response['id'];
-								$image_file        = get_attached_file( get_post_thumbnail_id( $product->ID ) );
-								$image_name        = basename( $image_file );
+								$thumb_id   = (int) get_post_thumbnail_id( $product->ID );
+								$image_file = get_attached_file( $thumb_id );
+								$image_name = basename( $image_file );
 
-								$image_upload_result = $this->upload_image( $product_square_id, $image_file, $image_name, $product->ID, true );
-								// make the response equal image response to be logged in error.
-								// message field.
+								$image_upload_result = $this->upload_image( $product_square_id, $image_file, $image_name, $product->ID, true, $thumb_id );
 								if ( true !== $image_upload_result ) {
-									400 === $http_status;
+									$http_status = 400;
 								}
 							}
 
@@ -2410,10 +2545,17 @@ class WooToSquareSynchronizer {
 							if ( ! empty( $gallery_images ) ) {
 								$gallery_images = explode( ',', $gallery_images );
 								foreach ( $gallery_images as $gallery_image ) {
-									$gallery_image_file = get_attached_file( $gallery_image );
+									$gallery_attachment_id = absint( $gallery_image );
+									if ( ! $gallery_attachment_id ) {
+										continue;
+									}
+									$gallery_image_file = get_attached_file( $gallery_attachment_id );
 									$gallery_image_name = basename( $gallery_image_file );
-									$this->upload_image( $product_square_id, $gallery_image_file, $gallery_image_name, $product->ID, false );
+									$this->upload_image( $product_square_id, $gallery_image_file, $gallery_image_name, $product->ID, false, $gallery_attachment_id );
 								}
+								$this->reconcile_square_gallery_img_ids_from_map( $product->ID );
+							} else {
+								delete_post_meta( $product->ID, 'square_gallery_img_ids' );
 							}
 						}
 					}
@@ -2484,14 +2626,32 @@ class WooToSquareSynchronizer {
 	 * @param string $image_name         The path to the image name to upload.
 	 * @param int    $product_woo_id     The WooCommerce product ID to update with the image data.
 	 * @param bool   $primary            Optional. Whether the image is the primary product image. Default false.
+	 * @param int    $attachment_id      Optional. Woo attachment ID for map/skip logic. Default 0.
 	 *
 	 * @return mixed  True on success, or the response array from the API on failure.
 	 */
-	public function upload_image( $product_square_id, $image_file, $image_name, $product_woo_id, $primary = false ) {
+	public function upload_image( $product_square_id, $image_file, $image_name, $product_woo_id, $primary = false, $attachment_id = 0 ) {
+
+		$attachment_id = absint( $attachment_id );
+		$existing_id   = $this->get_existing_square_image_if_unchanged( $product_woo_id, $attachment_id, $image_file );
+		if ( $existing_id ) {
+			if ( $primary ) {
+				update_post_meta( $product_woo_id, 'square_master_img_id', $existing_id );
+				update_post_meta( $product_woo_id, '_woo_square_attachment_id', $existing_id );
+			}
+			return true;
+		}
 
 		$prepared = $this->square_prepare_image_upload( $image_file );
 		if ( ! $prepared ) {
 			return false;
+		}
+
+		$fingerprint = $this->get_attachment_image_fingerprint( $attachment_id, $image_file );
+		if ( $attachment_id > 0 && '' !== $fingerprint ) {
+			$idempotency_key = 'wss428-' . (int) $product_woo_id . '-' . $attachment_id . '-' . substr( $fingerprint, 0, 16 );
+		} else {
+			$idempotency_key = wp_generate_password( 20, false );
 		}
 
 		$headers = array(
@@ -2506,7 +2666,7 @@ class WooToSquareSynchronizer {
 		$body .= 'Content-Type: application/json' . "\r\n\r\n";
 
 		$request = array(
-			'idempotency_key' => uniqid(),
+			'idempotency_key' => $idempotency_key,
 			'is_primary'      => $primary,
 			'image'           => array(
 				'type'       => 'IMAGE',
@@ -2545,26 +2705,13 @@ class WooToSquareSynchronizer {
 		$http_code = wp_remote_retrieve_response_code( $responses );
 
 		if ( isset( $response['image']['id'] ) ) {
+			$image_id = (string) $response['image']['id'];
+			if ( $attachment_id > 0 && '' !== $fingerprint ) {
+				$this->set_image_square_map_entry( $product_woo_id, $attachment_id, $image_id, $fingerprint );
+			}
 			if ( $primary ) {
-				update_post_meta( $product_woo_id, 'square_master_img_id', $response['image']['id'] );
-				update_post_meta( $product_woo_id, '_woo_square_attachment_id', $response['image']['id'] );
-			} else {
-				$k = get_post_meta(
-					$product_woo_id,
-					'square_gallery_img_ids',
-					true
-				);
-
-				if ( empty( $k ) ) {
-					$k = array();
-				}
-
-				$k[] = $response['image']['id'];
-				update_post_meta(
-					$product_woo_id,
-					'square_gallery_img_ids',
-					$k
-				);
+				update_post_meta( $product_woo_id, 'square_master_img_id', $image_id );
+				update_post_meta( $product_woo_id, '_woo_square_attachment_id', $image_id );
 			}
 		}
 
@@ -2837,14 +2984,30 @@ class WooToSquareSynchronizer {
 	 */
 	public function get_unsynchronized_products() {
 
-		global  $wpdb;
-		$query       = "
-		SELECT *
-		FROM {$wpdb->prefix}posts AS posts
-		LEFT JOIN {$wpdb->prefix}postmeta AS meta ON (posts.ID = meta.post_id AND meta.meta_key = 'is_square_sync')
-		where posts.post_type = 'product'
-		AND posts.post_status = 'publish'
-		GROUP BY posts.ID";
+		global $wpdb;
+
+		$sync_all = apply_filters( 'woosquare_auto_sync_all_published_products', false );
+
+		if ( $sync_all ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Table names from $wpdb; no user input.
+			$query = "
+			SELECT posts.ID, posts.post_title
+			FROM {$wpdb->posts} AS posts
+			WHERE posts.post_type = 'product'
+			AND posts.post_status = 'publish'
+			GROUP BY posts.ID";
+		} else {
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- Table names from $wpdb; no user input.
+			$query = "
+			SELECT posts.ID, posts.post_title
+			FROM {$wpdb->posts} AS posts
+			LEFT JOIN {$wpdb->postmeta} AS meta ON (posts.ID = meta.post_id AND meta.meta_key = 'is_square_sync')
+			WHERE posts.post_type = 'product'
+			AND posts.post_status = 'publish'
+			AND (meta.meta_value IS NULL OR meta.meta_value = '' OR meta.meta_value = '0')
+			GROUP BY posts.ID";
+		}
+
 		$get_results = 'get_results';
 		return $wpdb->$get_results( $query, OBJECT );
 	}

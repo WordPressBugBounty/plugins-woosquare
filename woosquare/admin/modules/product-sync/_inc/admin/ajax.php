@@ -240,7 +240,7 @@ function woo_square_plugin_get_non_sync_woo_data() {
 
 	$total = count( $products );
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	if ( empty( $_GET['page'] ) ) {
 		$_SESSION = array();
@@ -270,6 +270,17 @@ function woo_square_plugin_get_non_sync_woo_data() {
 		$product_id = $product->ID; // the ID of the product to check.
 		$_product   = wc_get_product( $product_id );
 
+		$product_display_name = '';
+		if ( $_product instanceof WC_Product ) {
+			$product_display_name = $_product->get_name();
+		}
+		if ( '' === $product_display_name && ! empty( $product->post_title ) ) {
+			$product_display_name = $product->post_title;
+		}
+		if ( '' === $product_display_name ) {
+			$product_display_name = get_the_title( $product_id );
+		}
+
 		if ( WC_Product_Factory::get_product_type( $product_id ) === 'simple' ) {
 			// do stuff for simple products.
 			$sku = get_post_meta( $product->ID, '_sku', true );
@@ -277,7 +288,7 @@ function woo_square_plugin_get_non_sync_woo_data() {
 				$sku_missin_inside_product[] = array(
 					'woo_id'                    => $product->ID,
 					'checkbox_val'              => $product->ID,
-					'name'                      => $product->post_title,
+					'name'                      => $product_display_name,
 					'sku_missin_inside_product' => 'sku_missin_inside_product',
 				);
 
@@ -293,7 +304,7 @@ function woo_square_plugin_get_non_sync_woo_data() {
 						$sku_missin_inside_product[] = array(
 							'woo_id'                    => $product->ID,
 							'checkbox_val'              => $product->ID,
-							'name'                      => $product->post_title . ' variations of "' . $var_checkin['attributes']['attribute_var1'] . '" sku missing kindly click here update it.',
+							'name'                      => $product_display_name . ' variations of "' . $var_checkin['attributes']['attribute_var1'] . '" sku missing kindly click here update it.',
 							'sku_missin_inside_product' => 'sku_missin_inside_product',
 						);
 						break;
@@ -355,7 +366,7 @@ function woo_square_plugin_get_non_sync_woo_data() {
 			$update_products[]                            = array(
 				'woo_id'            => $product->ID,
 				'checkbox_val'      => $product->ID,
-				'name'              => $product->post_title,
+				'name'              => $product_display_name,
 				'modifier_set_name' => $modifier_set_name,
 				'direction'         => 'woo_to_square',
 			);
@@ -366,13 +377,13 @@ function woo_square_plugin_get_non_sync_woo_data() {
 			$add_products[]                               = array(
 				'woo_id'            => $product->ID,
 				'checkbox_val'      => $product->ID,
-				'name'              => $product->post_title,
+				'name'              => $product_display_name,
 				'modifier_set_name' => $modifier_set_name,
 				'direction'         => 'woo_to_square',
 			);
 		}
 
-		$target_products[ $product->ID ]['name'] = $product->post_title;
+		$target_products[ $product->ID ]['name'] = $product_display_name;
 	}
 
 	// 4-get all square items simplified.
@@ -569,7 +580,7 @@ function woo_square_plugin_start_manual_woo_to_square_sync() {
 	update_option( 'woo_square_running_sync', 'manual' );
 	update_option( 'woo_square_running_sync_time', time() );
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	unset( $_SESSION['woo_product_sync_log'] );
 	unset( $_SESSION['woo_product_sync_log_id'] );
@@ -601,7 +612,7 @@ function woo_square_plugin_sync_woo_category_to_square() {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	$woo_to_square_target_categories = get_transient( 'woo_to_square_target_categories' );
 	if ( ! empty( $_POST['id'] ) ) {
@@ -740,7 +751,7 @@ function woo_square_plugin_sync_woo_product_to_square() {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	if ( ! empty( $_POST['id'] ) ) {
 		$product_id = sanitize_text_field( wp_unslash( $_POST['id'] ) );
@@ -935,7 +946,7 @@ function delete_manual_woo_sync_transients() {
 	delete_transient( 'woo_to_square_target_products' );
 	delete_transient( 'selected_sync_categories' );
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	unset( $_SESSION['woo_to_square'] );
 	unset( $_SESSION['square_to_woo'] );
@@ -1170,7 +1181,7 @@ function woo_square_plugin_get_non_sync_square_data() {
 
 	// construct session array.
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	$square_to_woo                                       = array();
 	$square_to_woo['square_to_woo']['target_categories'] = $target_categories;
@@ -1243,7 +1254,7 @@ function woo_square_plugin_start_manual_square_to_woo_sync() {
 	update_option( 'woo_square_running_sync_time', time() );
 
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	unset( $_SESSION['square_product_sync_log'] );
 	unset( $_SESSION['square_product_sync_add_log'] );
@@ -1289,7 +1300,7 @@ function woo_square_plugin_sync_square_category_to_woo() {
 
 	$square_product_sync_log_transientt = get_transient( 'square_product_sync_log_transient' );
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 
 	if ( ! empty( $_POST['id'] ) ) {
@@ -1421,7 +1432,7 @@ function woo_square_plugin_sync_square_product_to_woo() {
 	}
 	global $wpdb;
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
 	$result = false;  // default value for returned response.
 
@@ -1476,7 +1487,7 @@ function woo_square_plugin_sync_square_product_to_woo() {
 
 					$square_id = get_post_meta( $product->ID, 'square_id', true );
 					if ( session_status() === PHP_SESSION_NONE ) {
-						session_start();
+						woosquare_maybe_start_session();
 					}
 					$_SESSION['productid'] = $product->ID;
 					if ( ! empty( $square_items->modifier_list_info ) ) {
@@ -1697,8 +1708,8 @@ function woo_square_plugin_sync_square_product_to_woo() {
 			if ( ! empty( $id['id'] ) && is_numeric( $id['id'] ) ) {
 				update_post_meta( $id['id'], 'is_square_sync', 1 );
 			}
-			if ( empty( session_id() ) && ! headers_sent() ) {
-				session_start();
+			if ( session_status() === PHP_SESSION_NONE ) {
+				woosquare_maybe_start_session();
 			}
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
 				$square_product_sync_log_transient[ $id['id'] ][ $id['pro_status'] ] = $id;
@@ -1717,7 +1728,7 @@ function woo_square_plugin_sync_square_product_to_woo() {
 		} else {
 
 			if ( session_status() === PHP_SESSION_NONE ) {
-				session_start();
+				woosquare_maybe_start_session();
 			}
 			$current_product_id = isset( $_SESSION['productid'] ) ? sanitize_text_field( wp_unslash( $_SESSION['productid'] ) ) : '';
 			if ( ! empty( $current_product_id ) && ! empty( $prod_square_id ) ) {
@@ -1758,10 +1769,10 @@ function woo_square_plugin_sync_square_modifier_to_woo( $current_product_id, $pr
 	// Update Modifier.
 	
 	// FIX: Initialize session if needed, but use product-specific array
-	if ( empty( session_id() ) && ! headers_sent() ) {
-		session_start();
+	if ( session_status() === PHP_SESSION_NONE ) {
+		woosquare_maybe_start_session();
 	}
-	
+
 	// FIX: Reset modifier array for each product to avoid contamination
 	$modifier_update = array();
 	$kkey            = 0;
@@ -1785,20 +1796,34 @@ function woo_square_plugin_sync_square_modifier_to_woo( $current_product_id, $pr
 				
 				if ( ! empty( $mod ) && $is_enabled ) {
 
+					$mod_set_name = function_exists( 'woosquare_resolve_square_modifier_set_name' )
+						? woosquare_resolve_square_modifier_set_name( $mod, $wpdb )
+						: '';
+					if ( '' === $mod_set_name ) {
+						continue;
+					}
+					$mod_version    = function_exists( 'woosquare_square_modifier_list_version' )
+						? woosquare_square_modifier_list_version( $mod )
+						: 0;
+					$modifiers_data = null;
+					if ( ! empty( $mod->mod_sets ) && isset( $mod->mod_sets->modifiers ) ) {
+						$modifiers_data = $mod->mod_sets->modifiers;
+					}
+
 					$rowcount = $wpdb->$get_var( 'SELECT COUNT(*) FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_set_unique_id = '$mod->modifier_list_id '" );
 
 					$modifier_public = '0';
 					$modifier_option = '0';
 					if ( ( $rowcount < 1 ) ) {
-						$mod_name = $mod->mod_sets->name;
+						$mod_name = $mod_set_name;
 
 						$modifier = array(
-							'modifier_set_name'      => $mod->mod_sets->name,
-							'modifier_slug'          => $mod->mod_sets->name,
+							'modifier_set_name'      => $mod_set_name,
+							'modifier_slug'          => $mod_set_name,
 							'modifier_public'        => $modifier_public,
 							'modifier_option'        => $modifier_option,
 							'modifier_set_unique_id' => $mod->modifier_list_id,
-							'modifier_version'       => $mod->version,
+							'modifier_version'       => $mod_version,
 						);
 						$insert   = 'insert';
 						$wpdb->$insert( $wpdb->prefix . 'woosquare_modifier', $modifier );
@@ -1807,9 +1832,8 @@ function woo_square_plugin_sync_square_modifier_to_woo( $current_product_id, $pr
 						$methode = 'inserted';
 
 						// FIX: Pass modifiers data to store on_by_default
-						$modifiers_data = isset( $mod->mod_sets->modifiers ) ? $mod->mod_sets->modifiers : null;
-						woo_square_plugin_sync_square_modifier_child_to_woo( $lastid, $mod->mod_sets->name, $mod->modifier_list_id, $methode, $mod->mod_sets->name, $current_product_id, $modifiers_data );
-						$mod_name = str_replace( ' ', '-', strtolower( $mod->mod_sets->name ) );
+						woo_square_plugin_sync_square_modifier_child_to_woo( $lastid, $mod_set_name, $mod->modifier_list_id, $methode, $mod_set_name, $current_product_id, $modifiers_data );
+						$mod_name = str_replace( ' ', '-', strtolower( $mod_set_name ) );
 
 						// FIX: Remove session usage, use local array only
 						$modifier_update[ $kkey ] = 'pm_' . $mod_name . '_' . $lastid;
@@ -1818,25 +1842,26 @@ function woo_square_plugin_sync_square_modifier_to_woo( $current_product_id, $pr
 					} elseif ( $rowcount >= 1 ) {
 						$modifer_change = $wpdb->$get_row( 'SELECT modifier_set_name,modifier_version  FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_set_unique_id = '$mod->modifier_list_id ' " );
 
-						$mod_name    = $mod->mod_sets->name;
-						$mod_version = $mod->version;
+						$mod_name = $mod_set_name;
 
-						if ( $mod_name !== $modifer_change->modifier_set_name ) {
+						if ( is_object( $modifer_change ) && $mod_name !== $modifer_change->modifier_set_name ) {
 							$query      = 'UPDATE ' . $wpdb->prefix . 'woosquare_modifier SET modifier_set_name = %s, modifier_version = %d WHERE modifier_set_unique_id = %d';
 							$parameters = array( $mod_name, $mod_version, $mod->modifier_list_id );
 							$wpdb->$queryy( $wpdb->$prepare( $query, $parameters ) );
 						}
 
 						$modifer_id = $wpdb->$get_row( 'SELECT modifier_id,modifier_slug FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_set_unique_id = '$mod->modifier_list_id' " );
-						
+						if ( ! is_object( $modifer_id ) || empty( $modifer_id->modifier_id ) ) {
+							continue;
+						}
+
 						$methode = 'insert_updated';
 
 						// FIX: Pass modifiers data to store on_by_default
-						$modifiers_data = isset( $mod->mod_sets->modifiers ) ? $mod->mod_sets->modifiers : null;
 						woo_square_plugin_sync_square_modifier_child_to_woo( $modifer_id->modifier_id, $mod_name, $mod->modifier_list_id, $methode, $modifer_id->modifier_slug, $current_product_id, $modifiers_data );
 
 						// FIX: Use Square modifier name instead of database slug to ensure correct modifier is saved
-						$mod_name_from_square = str_replace( ' ', '-', strtolower( $mod->mod_sets->name ) );
+						$mod_name_from_square = str_replace( ' ', '-', strtolower( $mod_set_name ) );
 
 						// FIX: Remove session usage, use local array only
 						$modifier_update[ $kkey ] = 'pm_' . $mod_name_from_square . '_' . $modifer_id->modifier_id;
@@ -1928,6 +1953,11 @@ function woo_square_plugin_sync_square_modifier_to_woo( $current_product_id, $pr
  * @return bool True if the sync was successful, false otherwise.
  */
 function woo_square_plugin_sync_square_modifier_child_to_woo( $lastid, $modifier_set_name, $modifier_set_id, $methode, $modifier_slug, $product_id = null, $square_modifiers_data = null ) {
+
+	$modifier_set_name = (string) $modifier_set_name;
+	if ( '' === $modifier_set_name || empty( $modifier_set_id ) || empty( $lastid ) ) {
+		return false;
+	}
 
 	$square          = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
 	$synchronizer    = new SquareToWooSynchronizer( $square );
@@ -2155,26 +2185,34 @@ function update_square_to_woo_action() {
 
 	$woo_product_sync_log_transientt = get_transient( 'woo_product_sync_log_transient' );
 	if ( session_status() === PHP_SESSION_NONE ) {
-		session_start();
+		woosquare_maybe_start_session();
 	}
+	$json_items      = null;
+	$session_targets = array();
 	if ( ! empty( $_POST['import_js_item'] ) ) {
-		// Get the JSON data from the POST request.
-		$json_items = sanitize_text_field( wp_unslash( $_POST['import_js_item'] ) );
-
-		$json_items = json_decode( $json_items );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON must preserve HTML in product descriptions.
+		$json_items = class_exists( 'WooSquare_Utils' )
+			? WooSquare_Utils::decode_product_sync_json_object( wp_unslash( $_POST['import_js_item'] ) )
+			: json_decode( wp_unslash( $_POST['import_js_item'] ) );
+		if ( is_object( $json_items ) && class_exists( 'WooSquare_Utils' ) ) {
+			WooSquare_Utils::normalize_sync_product_description_object( $json_items );
+		}
 	}
 	if ( ! empty( $_POST['session_targets'] ) ) {
-		$session_targets = sanitize_text_field( wp_unslash( $_POST['session_targets'] ) );
-
-		// Decode the JSON data.
-		$session_targets = json_decode( $session_targets );
-		$session_targets = json_decode( wp_json_encode( $session_targets ), true );
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON structure must not strip HTML from nested product data.
+		$session_targets = class_exists( 'WooSquare_Utils' )
+			? WooSquare_Utils::decode_product_sync_json_array( wp_unslash( $_POST['session_targets'] ) )
+			: json_decode( wp_unslash( $_POST['session_targets'] ), true );
+		if ( ! is_array( $session_targets ) ) {
+			$session_targets = array();
+		}
 	}
 	$square       = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
 	$synchronizer = new SquareToWooSynchronizer( $square );
 	// if not a new product or skipped product (has no skus).
 
-	if ( ( ! isset( $session_targets['target_products'][ $json_items->id ] ) )
+	if ( is_object( $json_items )
+		&& ( ! isset( $session_targets['target_products'][ $json_items->id ] ) )
 		&& ( ! isset( $session_targets['target_products']['skipped_products'] ) )
 	) {
 		$square_product_sync_log_transientt = get_transient( 'square_product_sync_log_transient' );

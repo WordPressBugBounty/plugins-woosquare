@@ -409,64 +409,118 @@ class WooSquarePOS_Gateway extends WC_Payment_Gateway {
 			}
 
 			try {
-				// Mark as processing.
-				if ( true ) { // phpcs:ignore
-					$checkout_id = sanitize_text_field( wp_unslash( $_POST['term_checkout_id'] ) );
-
-					if ( function_exists( 'square_order_sync_add_on' ) ) {
-						if ( isset( $_POST ['term_customer_id'] ) ) {
-							$forder_id = square_order_sync_add_on( $order, $location_id, $currency, $idempotency_key, $access_token, 'squareup' . get_transient( 'is_sandbox' ), sanitize_text_field( wp_unslash( $_POST['term_customer_id'] ) ) );
-						}
-					}
-
-					$url     = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/terminals/checkouts/' . $checkout_id;
-					$headers = array(
-						'Accept'        => 'application/json',
-						'Authorization' => 'Bearer ' . $this->token,
-						'Content-Type'  => 'application/json',
-						'Cache-Control' => 'no-cache',
-					);
-					$result  = json_decode(
-						wp_remote_retrieve_body(
-							wp_remote_post(
-								$url,
-								array(
-									'method'      => 'GET',
-									'headers'     => $headers,
-									'httpversion' => '1.0',
-									'sslverify'   => false,
-								)
-							)
-						)
-					);
-
-					$transaction_id = $result->checkout->payment_ids;
-					$device_id      = $result->checkout->device_options->device_id;
-					$amount         = $result->checkout->amount_money->amount;
-					$currency       = $result->checkout->amount_money->currency;
-					$paid_amount    = wc_price( $amount / 100 ) . ' ' . $currency;
-
-					if ( empty( $transaction_id ) ) {
-						$transaction_id = 'cnon:customer-card-id-ok';
-					}
-
-					$order->add_meta_data( 'woosquare_transaction_id', $transaction_id, true );
-					$order->add_meta_data( 'transaction_device_id', $device_id, true );
-					// Translators: %1$s is the amount paid, %2$s is the transaction ID.
-					$message = sprintf( __( 'Customer card successfully paid %1$s (Transaction ID: %2$s).', 'woosquare' ), $paid_amount, $transaction_id );
-					$order->update_status( apply_filters( 'square_order_status_woo_to_square', 'processing' ), $message );
-					WC()->cart->empty_cart();
-						// Return thank you page redirect.
-					$order->save();
-
+				$checkout_id = sanitize_text_field( wp_unslash( $_POST['term_checkout_id'] ) );
+				if ( '' === $checkout_id || ! preg_match( '/^[A-Za-z0-9_-]+$/', $checkout_id ) ) {
+					$order->update_status( 'failed', __( 'Invalid terminal checkout.', 'woosquare' ) );
 					return array(
-						'result'   => 'success',
-						'redirect' => $this->get_return_url( $order ),
+						'result'   => 'failure',
+						'messages' => __( 'Unable to process terminal payment. Please try again.', 'woosquare' ),
 					);
 				}
-				// payment_ids dhoondho.
+
+				// WP-1152: Checkout must be the one created server-side for this session (not arbitrary ids).
+				$stored_checkout_id = (string) get_option( 'terminal_checkout_id', '' );
+				if ( '' === $stored_checkout_id || ! hash_equals( $stored_checkout_id, $checkout_id ) ) {
+					$order->update_status( 'failed', __( 'Terminal checkout session mismatch.', 'woosquare' ) );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Unable to process terminal payment. Please try again.', 'woosquare' ),
+					);
+				}
+
+				if ( function_exists( 'square_order_sync_add_on' ) ) {
+					if ( isset( $_POST ['term_customer_id'] ) ) {
+						$forder_id = square_order_sync_add_on( $order, $location_id, $currency, $idempotency_key, $access_token, 'squareup' . get_transient( 'is_sandbox' ), sanitize_text_field( wp_unslash( $_POST['term_customer_id'] ) ) );
+					}
+				}
+
+				$url      = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/terminals/checkouts/' . rawurlencode( $checkout_id );
+				$headers  = array(
+					'Accept'        => 'application/json',
+					'Authorization' => 'Bearer ' . $this->token,
+					'Content-Type'  => 'application/json',
+					'Cache-Control' => 'no-cache',
+				);
+				$response = wp_remote_get(
+					$url,
+					array(
+						'method'      => 'GET',
+						'headers'     => $headers,
+						'httpversion' => '1.0',
+						'sslverify'   => true,
+						'timeout'     => 30,
+					)
+				);
+
+				if ( is_wp_error( $response ) ) {
+					$order->update_status( 'failed', $response->get_error_message() );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Unable to verify terminal payment.', 'woosquare' ),
+					);
+				}
+
+				$result = json_decode( wp_remote_retrieve_body( $response ) );
+				if ( empty( $result->checkout ) ) {
+					$order->update_status( 'failed', __( 'Terminal checkout not found.', 'woosquare' ) );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Unable to process terminal payment. Please try again.', 'woosquare' ),
+					);
+				}
+
+				$checkout = $result->checkout;
+				if ( empty( $checkout->status ) || 'COMPLETED' !== $checkout->status ) {
+					$order->update_status( 'failed', __( 'Terminal checkout is not completed.', 'woosquare' ) );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Terminal payment was not completed.', 'woosquare' ),
+					);
+				}
+
+				$transaction_id = '';
+				if ( ! empty( $checkout->payment_ids ) ) {
+					if ( is_array( $checkout->payment_ids ) ) {
+						$transaction_id = (string) $checkout->payment_ids[0];
+					} else {
+						$transaction_id = (string) $checkout->payment_ids;
+					}
+				}
+
+				if ( '' === $transaction_id ) {
+					$order->update_status( 'failed', __( 'Terminal checkout has no payment.', 'woosquare' ) );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Unable to process terminal payment. Please try again.', 'woosquare' ),
+					);
+				}
+
+				$checkout_currency = ! empty( $checkout->amount_money->currency ) ? (string) $checkout->amount_money->currency : $currency;
+				$amount            = isset( $checkout->amount_money->amount ) ? (int) $checkout->amount_money->amount : 0;
+				$expected_amount   = (int) $this->format_amount( $order->get_total(), $checkout_currency );
+				if ( $amount !== $expected_amount ) {
+					$order->update_status( 'failed', __( 'Terminal payment amount does not match order total.', 'woosquare' ) );
+					return array(
+						'result'   => 'failure',
+						'messages' => __( 'Unable to process terminal payment. Please try again.', 'woosquare' ),
+					);
+				}
+
+				$device_id   = ! empty( $checkout->device_options->device_id ) ? $checkout->device_options->device_id : '';
+				$paid_amount = wc_price( $amount / 100 ) . ' ' . $checkout_currency;
+
+				woosquare_set_order_square_payment_id( $order, $transaction_id );
+				$order->add_meta_data( 'transaction_device_id', $device_id, true );
+				// Translators: %1$s is the amount paid, %2$s is the transaction ID.
+				$message = sprintf( __( 'Customer card successfully paid %1$s (Transaction ID: %2$s).', 'woosquare' ), $paid_amount, $transaction_id );
+				$order->update_status( apply_filters( 'square_order_status_woo_to_square', 'processing' ), $message );
+				WC()->cart->empty_cart();
+				$order->save();
+				delete_option( 'terminal_checkout_id' );
+
 				return array(
-					'result' => 'Failed',
+					'result'   => 'success',
+					'redirect' => $this->get_return_url( $order ),
 				);
 
 			} catch ( Exception $e ) {

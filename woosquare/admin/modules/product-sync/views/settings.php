@@ -59,6 +59,7 @@
 			update_option( 'woo_square_merging_option', 1 );
 			update_option( 'sync_square_order_notify', '' );
 			update_option( 'html_sync_des', '' );
+			update_option( 'square_html_sync_des', '' );
 
 		}
 
@@ -251,10 +252,20 @@
 				   
 						<li>
 							<strong>Enable WooCommerce description synchronization with html ?</strong>
+							<div class="description ext"><?php esc_html_e( 'When enabled, WooCommerce to Square product sync uses product description HTML. When disabled, plain text description is used.', 'woosquare' ); ?></div>
 							<div class="elementBlock">
 								<label><input type="checkbox"
 										<?php echo ( (string) get_option( 'html_sync_des' ) === '1' ) ? 'checked' : ''; ?> value="1"
 										name="html_sync_des"> Yes </label>
+							</div>
+						</li>
+						<li>
+							<strong><?php esc_html_e( 'Enable Square description synchronization with html?', 'woosquare' ); ?></strong>
+							<div class="description ext"><?php esc_html_e( 'When enabled, Square to WooCommerce product sync uses item description html. When disabled, plain text description is used.', 'woosquare' ); ?></div>
+							<div class="elementBlock">
+								<label><input type="checkbox"
+										<?php echo ( (string) get_option( 'square_html_sync_des' ) === '1' ) ? 'checked' : ''; ?> value="1"
+										name="square_html_sync_des"> <?php esc_html_e( 'Yes', 'woosquare' ); ?> </label>
 							</div>
 						</li>
 						<?php if ( 'WC Shop Sync Pro' === WOOSQU_PLUS_LABEL ) { ?>

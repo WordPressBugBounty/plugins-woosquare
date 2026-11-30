@@ -29,6 +29,10 @@ class SquareToWooSynchronizer {
 	public function __construct( $square ) {
 
 		include_once plugin_dir_path( __DIR__ ) . '_inc/class-helpers.php';
+		if ( ! class_exists( 'WooSquare_Utils' ) ) {
+			include_once plugin_dir_path( __DIR__ ) . '_inc/class-woosquare-utils.php';
+			include_once plugin_dir_path( __DIR__ ) . '_inc/woosquare-runtime-helpers.php';
+		}
 		$this->square = $square;
 	}
 
@@ -51,6 +55,9 @@ class SquareToWooSynchronizer {
 		$woo_square_listsaved_products_square = get_option( 'woo_square_listsaved_products_square' );
 		$woo_square_sync_preference           = get_option( 'woo_square_sync_preference' );
 		$woo_square_auto_sync                 = get_option( 'woo_square_auto_sync' );
+		if ( ! is_array( $woo_square_listsaved_products_square ) ) {
+			$woo_square_listsaved_products_square = array();
+		}
 
 		$filtered_items = array();
 
@@ -1974,7 +1981,10 @@ class SquareToWooSynchronizer {
 	 */
 	public function insert_simple_product_to_woo( $square_product, $square_inventory, $product_id = null ) {
 
-		$suqare_item_id_for_image = $square_product->variations[0]->item_id;
+		$suqare_item_id_for_image = '';
+		if ( ! empty( $square_product->variations[0] ) && isset( $square_product->variations[0]->item_id ) ) {
+			$suqare_item_id_for_image = $square_product->variations[0]->item_id;
+		}
 
 		// WP-944: create/map Square category during Product Sync when Category Sync was not selected.
 		$term_id = $this->resolve_woo_category_term_id_for_square_product( $square_product );
@@ -2074,8 +2084,17 @@ class SquareToWooSynchronizer {
 						wp_set_object_terms( $id, $varis, 'pa_' . strtolower( $attrname[0] ) );
 						update_post_meta( $id, '_product_attributes', $thedata );
 				} else {
-					$varis                                 = array();
-					$varis[]                               = strtolower( $ternameval );
+					$varis = array();
+					foreach ( $tername as $ternameval ) {
+						$term_label = trim( (string) $ternameval );
+						if ( '' === $term_label ) {
+							continue;
+						}
+						$varis[] = strtolower( $term_label );
+					}
+					if ( empty( $varis ) && '' !== trim( (string) $attrterms ) ) {
+						$varis[] = strtolower( trim( (string) $attrterms ) );
+					}
 					$thedata[ strtolower( $attrname[0] ) ] = array(
 						'name'         => strtolower( $attrname[0] ),
 						'value'        => $attrterms,
@@ -2169,8 +2188,9 @@ class SquareToWooSynchronizer {
 
 			$square = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), $woo_square_location_id, WOOSQU_PLUS_APPID );
 
-			$price = isset( $variation->item_variation_data->price_money->amount ) ? $variation->item_variation_data->price_money->amount : '';
-			$price = $square->format_amount( $price, 'sqtowo', $variation->item_variation_data->price_money->currency_code );
+			$price         = isset( $variation->item_variation_data->price_money->amount ) ? $variation->item_variation_data->price_money->amount : '';
+			$currency_code = ( isset( $variation->item_variation_data->price_money->currency_code ) ) ? $variation->item_variation_data->price_money->currency_code : get_woocommerce_currency();
+			$price         = $square->format_amount( $price, 'sqtowo', $currency_code );
 			update_post_meta( $id, '_visibility', 'visible' );
 			$price = wc_format_decimal( $price, wc_get_price_decimals() );
 			update_post_meta( $id, '_regular_price', $price );
@@ -3592,7 +3612,7 @@ class SquareToWooSynchronizer {
 					$object_new[ $object_old_key ]->catalog_v1_ids = $vals['catalog_v1_ids'];
 				}
 				$object_new[ $object_old_key ]->name        = $vals['item_data']['name'];
-				$object_new[ $object_old_key ]->description = isset( $vals['item_data']['description'] ) ? $vals['item_data']['description'] : null;
+				$object_new[ $object_old_key ]->description = WooSquare_Utils::resolve_square_item_description_for_woo( $vals['item_data'] );
 
 				if ( ! empty( $vals['item_data']['categories'][0]['id'] ) ) {
 					$object_new[ $object_old_key ]->category_id = $vals['item_data']['categories'][0]['id'];

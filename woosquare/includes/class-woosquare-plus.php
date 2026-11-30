@@ -125,6 +125,8 @@ class Woosquare_Plus {
 			}
 		}
 		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-square.php';
+		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-woosquare-utils.php';
+		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/woosquare-runtime-helpers.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-squaretowoosynchronizer.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-wootosquaresynchronizer.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-woosquare-product-save-queue.php';
@@ -142,8 +144,10 @@ class Woosquare_Plus {
 		}
 
 		if ( ! empty( $activate_modules_woosquare_plus['customer_sync']['module_activate'] ) ) {
-
-			require_once plugin_dir_path( __DIR__ ) . 'admin/modules/square-customers/customersync-integration.php';
+			$customer_sync_bootstrap = plugin_dir_path( __DIR__ ) . 'admin/modules/square-customers/customersync-integration.php';
+			if ( file_exists( $customer_sync_bootstrap ) ) {
+				require_once $customer_sync_bootstrap;
+			}
 		}
 		if ( ! empty( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) ) {
 			if ( ! defined( 'WOOSQUARE_PLUGIN_URL_LOG' ) ) {
@@ -222,9 +226,6 @@ class Woosquare_Plus {
 			register_activation_hook( __FILE__, 'flush_rewrite_rules' );
 			add_action( 'init', 'maybe_flush_rewrite_rules' );
 
-			add_action( 'wp_ajax_wcs_loyalty_handle_settings', 'wcs_loyalty_handle_settings' );
-			add_action( 'wp_ajax_nopriv_wcs_loyalty_handle_settings', 'wcs_loyalty_handle_settings' );
-
 			add_action( 'wp_enqueue_scripts', 'enqueue_loyalty_points_script' );
 
 			add_action( 'woocommerce_cart_calculate_fees', 'apply_loyalty_discount_on_cart' );
@@ -299,8 +300,14 @@ class Woosquare_Plus {
 			! empty( $activate_modules_woosquare_plus['woosquare_card_on_file']['module_activate'] )
 			) {
 			// square customer sync module.
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/square-customers/customersync-integration.php';
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/square-customers/admin/class-customer-sync-integration-admin.php';
+			$customer_sync_bootstrap = plugin_dir_path( __FILE__ ) . '../admin/modules/square-customers/customersync-integration.php';
+			$customer_sync_admin     = plugin_dir_path( __FILE__ ) . '../admin/modules/square-customers/admin/class-customer-sync-integration-admin.php';
+			if ( file_exists( $customer_sync_bootstrap ) ) {
+				require_once $customer_sync_bootstrap;
+			}
+			if ( file_exists( $customer_sync_admin ) ) {
+				require_once $customer_sync_admin;
+			}
 			if ( ! empty( $activate_modules_woosquare_plus['customer_sync']['module_activate'] ) ) {
 				$plugin_admin = new Customer_Sync_Integration_Admin( $this->get_plugin_name(), $this->get_version() );
 				if ( get_option( 'woo_square_customer_merging_option' ) === '1' ) {
@@ -366,7 +373,15 @@ class Woosquare_Plus {
 		add_action( 'wp_ajax_enable_mode_checker', 'enable_mode_checker' );
 		add_action( 'wp_ajax_nopriv_enable_mode_checker', 'enable_mode_checker' );
 		if ( get_option( 'woosquare_stocksync_webhook' ) === '1' ) {
-			add_action( 'woocommerce_api_square_stock_sync', 'square_stock_sync_handler' );
+			if ( ! function_exists( 'square_stock_sync_handler' ) ) {
+				$product_sync_bootstrap = plugin_dir_path( __FILE__ ) . '../admin/modules/product-sync/product-sync.php';
+				if ( file_exists( $product_sync_bootstrap ) ) {
+					require_once $product_sync_bootstrap;
+				}
+			}
+			if ( function_exists( 'square_stock_sync_handler' ) ) {
+				add_action( 'woocommerce_api_square_stock_sync', 'square_stock_sync_handler' );
+			}
 		}
 
 		// ATUM Compatibility is handled in separate file: class-woosquare-atum-compatibility.php

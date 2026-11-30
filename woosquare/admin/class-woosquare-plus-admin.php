@@ -629,9 +629,6 @@ class Woosquare_Plus_Admin {
 	 * Settings page action
 	 */
 	public function square_auth_page() {
-		if ( isset( $_POST['woosquare_setting_nonce'] ) && ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['woosquare_setting_nonce'] ) ), 'woosquare-setting-nonce' ) ) {
-			wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
-		}
 		$square = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
 
 		$error_message   = '';
@@ -647,7 +644,10 @@ class Woosquare_Plus_Admin {
 			}
 		}
 
-		if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) {
+		if ( $this->is_admin_post_request() ) {
+			// WP-1165: Mandatory CSRF check before reading $_POST (WPCS recognizes check_admin_referer).
+			check_admin_referer( 'woosquare-setting-nonce', 'woosquare_setting_nonce' );
+
 			// setup account.
 			if ( isset( $_POST[ 'woo_square_access_token' . get_transient( 'is_sandbox' ) ] ) ) {
 				$woo_square_access_token = sanitize_text_field( wp_unslash( $_POST[ 'woo_square_access_token' . get_transient( 'is_sandbox' ) ] ) );
@@ -1017,6 +1017,33 @@ class Woosquare_Plus_Admin {
 	 */
 	public function square_payment_plugin_page() {
 		$square_payment_settin = get_option( 'woocommerce_square_plus' . get_transient( 'is_sandbox' ) . '_settings' );
+		if ( ! is_array( $square_payment_settin ) ) {
+			$square_payment_settin = array();
+		}
+		// WP-1163: Partial production options must still show default checkout title/description.
+		$sandbox_suffix        = get_transient( 'is_sandbox' );
+		$payment_defaults      = array(
+			'enabled'            => 'no',
+			'title'              => __( 'Credit card (Square)', 'woosquare' ),
+			'description'        => __( 'Pay with your credit card via Square.', 'woosquare' ),
+			'capture'            => 'no',
+			'create_customer'    => 'no',
+			'google_pay' . $sandbox_suffix . '_enabled' => 'no',
+			'gift_card_enabled'  => 'no',
+			'after_pay_enabled'  => 'no',
+			'cash_app_pay' . $sandbox_suffix . '_enabled' => 'no',
+			'Send_customer_info' => 'no',
+			'logging'            => 'no',
+		);
+		$stored_title          = isset( $square_payment_settin['title'] ) ? (string) $square_payment_settin['title'] : null;
+		$stored_description    = isset( $square_payment_settin['description'] ) ? (string) $square_payment_settin['description'] : null;
+		$square_payment_settin = wp_parse_args( $square_payment_settin, $payment_defaults );
+		if ( null !== $stored_title && '' === trim( $stored_title ) ) {
+			$square_payment_settin['title'] = $payment_defaults['title'];
+		}
+		if ( null !== $stored_description && '' === trim( $stored_description ) ) {
+			$square_payment_settin['description'] = $payment_defaults['description'];
+		}
 
 		$square_payment_setting_google_pay        = get_option( 'woocommerce_square_google_pay' . get_transient( 'is_sandbox' ) . '_settings' );
 		$woocommerce_square_gift_card_pay_enabled = get_option( 'woocommerce_square_gift_card_pay_enabled' . get_transient( 'is_sandbox' ) );
@@ -1065,10 +1092,8 @@ class Woosquare_Plus_Admin {
 		$error_message   = '';
 		$success_message = '';
 
-		if ( isset( $_POST['woosquare_order_sync_setting_nonce'] ) && ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['woosquare_order_sync_setting_nonce'] ) ), 'woosquare-order-sync-setting-nonce' ) ) {
-			wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
-		}
-		if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'] ) {
+		if ( $this->is_admin_post_request() ) {
+			check_admin_referer( 'woosquare-order-sync-setting-nonce', 'woosquare_order_sync_setting_nonce' );
 
 			// save settings.
 			update_option(
@@ -1096,6 +1121,8 @@ class Woosquare_Plus_Admin {
 			if ( isset( $_POST['woocommerce_square_location_id'] ) ) {
 				update_option( 'woo_square_location_id_for_callback', sanitize_text_field( wp_unslash( $_POST['woocommerce_square_location_id'] ) ) );
 			}
+
+			$success_message = __( 'Settings updated successfully!', 'woosquare-square' );
 		}
 
 		include SQUARE_ORDER_SYNC_PLUGIN_URL . '/view/order-sync-settings.php';
@@ -1127,10 +1154,9 @@ class Woosquare_Plus_Admin {
 		define( 'SQUARE_CUSTOMER_SYNC_PLUGIN_URL', plugin_dir_path( __FILE__ ) . 'modules/square-customers' );
 		$error_message   = '';
 		$success_message = '';
-		if ( isset( $_POST['woosquare_customer_setting_nonce'] ) && ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['woosquare_customer_setting_nonce'] ) ), 'woosquare-customer-setting-nonce' ) ) {
-			wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
-		}
-		if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'] ) {
+		if ( $this->is_admin_post_request() ) {
+			check_admin_referer( 'woosquare-customer-setting-nonce', 'woosquare_customer_setting_nonce' );
+
 			// save settings.
 			if ( isset( $_POST['woo_square_card_settings'] ) ) {
 				if ( isset( $_POST['cust_add_myaccount'] ) ) {
@@ -1156,10 +1182,9 @@ class Woosquare_Plus_Admin {
 		require_once plugin_dir_path( __FILE__ ) . '../admin/modules/transaction-notes/transaction-notes.php';
 		$error_message   = '';
 		$success_message = '';
-		if ( isset( $_POST['woosquare_transaction_setting_nonce'] ) && ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['woosquare_transaction_setting_nonce'] ) ), 'woosquare-transaction-setting-nonce' ) ) {
-			wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
-		}
-		if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === $_SERVER['REQUEST_METHOD'] ) {
+		if ( $this->is_admin_post_request() ) {
+			check_admin_referer( 'woosquare-transaction-setting-nonce', 'woosquare_transaction_setting_nonce' );
+
 			// save settings.
 			if ( isset( $_POST['selected_order_info'] ) ) {
 				update_option( 'selected_order_info', sanitize_text_field( wp_unslash( $_POST['selected_order_info'] ) ) );
@@ -1182,6 +1207,15 @@ class Woosquare_Plus_Admin {
 		}
 
 		echo _get_transaction_note( $selected_order_info, $keywords ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+	}
+
+	/**
+	 * Whether the current request is an HTTP POST (admin settings handlers).
+	 *
+	 * @return bool
+	 */
+	private function is_admin_post_request() {
+		return isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) );
 	}
 
 	/**

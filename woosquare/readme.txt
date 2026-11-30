@@ -4,9 +4,9 @@ Contributors: wpexpertsio
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=pay@objects.ws&item_name=DonationForPlugin
 Tags: square, inventory sync, woocommerce Square, credit card, Square payment gateway 
 Requires at least: 6.7
-Tested up to: 7.1.1
+Tested up to: 7.1.5
 Requires PHP: 7.4 
-Stable tag: 4.7.6
+Stable tag: 4.7.7
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -14,7 +14,7 @@ Want to add Square Payment Gateway for WooCommerce? Download WC Shop Sync plugin
 
 == Description ==
 
-[👑 Get Pro](https://wcshopsync.com/pricing/?utm_source=wp_org&utm_medium=read_me) | [Documentation](https://apiexperts.io/documentation/woosquare-plus/?utm_source=wp_org&utm_medium=readme&utm_campaign=documentation) | [Support](https://objectsws.atlassian.net/servicedesk/customer/portal/5/group/38)
+[👑 Get Pro](https://wcshopsync.com/pricing?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_top) | [Documentation](https://apiexperts.io/documentation/woosquare-plus?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_top) | [Support](https://objectsws.atlassian.net/servicedesk/customer/portal/5/group/38)
 
 ###  A complete tool to connect WooCommerce with Square
 
@@ -46,7 +46,7 @@ Here are four key reasons to install WC Shop Sync today!
 
 [According to Baymard Institute](https://baymard.com/lists/cart-abandonment-rate#:~:text=10%25,enough%20payment%20methods), 10% of customers will abandon their shopping carts if their preferred payment methods aren't available.
 
-But don’t worry! With WC Shop Sync, you can easily integrate Square Payment Gateway with your WooCommerce store, so besides just debit and credit cards, your customers can pay with  **Google Pay, [Apple Pay](https://apiexperts.io/blog/apple-pay-in-woocommerce/), ACH payments, and Square Gift Cards**.
+But don’t worry! With WC Shop Sync, you can easily integrate Square Payment Gateway with your WooCommerce store, so besides just debit and credit cards, your customers can pay with  **Google Pay, [Apple Pay](https://apiexperts.io/blog/apple-pay-in-woocommerce?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_body), ACH payments, and Square Gift Cards**.
  
 Having this flexibility with Square Gateway enables you to provide a smooth and convenient checkout experience for your customers.
 
@@ -56,7 +56,7 @@ As you know, manual inventory updates are time-consuming and prone to errors.
 
 According to a study by [Wasp Barcode Technologies](https://www.waspbarcode.com/buzz/5-reasons-why-small-businesses-need-inventory-cloud), 43% of small businesses manually manage inventory, meaning they either do not track inventory at all or rely heavily on manual processes.
 
-To make inventory sync management easier, WC Shop Sync offers a **1-click** [inventory sync between Square and WooCommerce](https://apiexperts.io/blog/sync-inventory-between-square-and-woocommerce-stores/). 🎉
+To make inventory sync management easier, WC Shop Sync offers a **1-click** [inventory sync between Square and WooCommerce](https://apiexperts.io/blog/sync-inventory-between-square-and-woocommerce-stores?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_body). 🎉
 
 This way, you will always be sure that your stock levels are always up-to-date, thus significantly reducing the risk of overselling or stockouts.
 
@@ -138,7 +138,7 @@ Utilize the Sandbox API to test transactions before they go live. It is a must-h
 
 **✅ Square POS Order Sync:** **PRO**
 
-Sync orders between your [Square POS and WooCommerce](https://apiexperts.io/blog/square-pos-woocommerce/) so you can see all of your sales in one place. This feature helps you maintain consistent order records across both systems.
+Sync orders between your [Square POS and WooCommerce](https://apiexperts.io/blog/square-pos-woocommerce?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_body) so you can see all of your sales in one place. This feature helps you maintain consistent order records across both systems.
 
 **✅ Sync Order Refunds:** **PRO**
 
@@ -176,7 +176,7 @@ Let customers save their card details during checkout for future purchases. This
 
 Keep a detailed log of all product synchronization activities between WooCommerce and Square. This helps you troubleshoot any issues that arise during the sync process.
 
-**✅ Sync Product with GTIN:** **PRO**
+**✅ Sync Product with GTIN:**
 
 Ensure your products are globally recognizable by syncing products with Global Trade Item Numbers (GTIN). This is essential for businesses that sell internationally.
 
@@ -204,25 +204,25 @@ Enjoy peace of mind knowing you can access professional assistance whenever need
 
 == Access Detailed Technical Documentation ==
 
-For more in-depth information, [check out the detailed technical documentation](https://apiexperts.io/documentation/woosquare-plus/). which covers setup instructions and advanced configuration options.
+For more in-depth information, [check out the detailed technical documentation](https://apiexperts.io/documentation/woosquare-plus?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_body). which covers setup instructions and advanced configuration options.
 
 == Love This Plugin? You’ll Love These Too! ==
 
-[Post SMTP](https://postmansmtp.com/) – Reliable WordPress email delivery plugin with detailed email logs and multiple SMTP integrations.
+[Post SMTP](https://postmansmtp.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=post-smtp_readme) – Reliable WordPress email delivery plugin with detailed email logs and multiple SMTP integrations.
 
-[Gutena Forms](https://gutenaforms.com/) – Create modern, responsive contact forms directly in the Gutenberg block editor. Add advanced fields, protect against spam with reCAPTCHA and Cloudflare Turnstile, manage form entries, and more.
+[Gutena Forms](https://gutenaforms.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=gutena-forms_readme) – Create modern, responsive contact forms directly in the Gutenberg block editor. Add advanced fields, protect against spam with reCAPTCHA and Cloudflare Turnstile, manage form entries, and more.
 
-[Password Protected](https://passwordprotectedwp.com/) – Secure your WordPress site, posts, pages, and categories with simple password protection.
+[Password Protected](https://passwordprotectedwp.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=password-protected_readme) – Secure your WordPress site, posts, pages, and categories with simple password protection.
 
-[CF7 Apps](https://cf7apps.com/) – It allows you to add honeypot, hCaptcha, and Database entries to the Contact form. Our team is constantly adding new Contact Form 7 extensions.
+[CF7 Apps](https://cf7apps.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=cf7-apps_readme) – It allows you to add honeypot, hCaptcha, and Database entries to the Contact form. Our team is constantly adding new Contact Form 7 extensions.
 
-[WP EasyPay](https://wpeasypay.com/) – Accept Square payments and donations easily on your WordPress site.
+[WP EasyPay](https://wpeasypay.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=wp-easy-pay_readme) – Accept Square payments and donations easily on your WordPress site.
 
 [myCred](https://mycred.me/) – Add gamification, rewards, ranks and points management systems to your WordPress website.
 
-[Advanced File Manager](https://advancedfilemanager.com/) – Easily manage and organize your WordPress files directly from the dashboard.
+[Advanced File Manager](https://advancedfilemanager.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=advanced-file-manager_readme) – Easily manage and organize your WordPress files directly from the dashboard.
 
-[All In One Login](https://aiologin.com/) – Secure your WordPress login page, change the wp-login.php url, and add Google, Facebook, Microsoft, and LINE, and other social logins to your WordPress site.
+[All In One Login](https://aiologin.com?utm_source=wc-shop-sync-plugin&utm_medium=cross-promo&utm_campaign=cross-promo&utm_content=aio-login_readme) – Secure your WordPress login page, change the wp-login.php url, and add Google, Facebook, Microsoft, and LINE, and other social logins to your WordPress site.
 
 [WP Experts WooCommerce Store](https://wpexperts.io/store/) – Explore premium WooCommerce plugins and solutions by WPExperts.
 
@@ -381,6 +381,13 @@ The Patchstack team will help verify the report, assign a CVE if applicable, and
 
 == Changelog ==
 
+= 4.7.7 - Nov 30, 2026 =
+* Improvement - Improved Square-to-WooCommerce product description synchronization to preserve HTML formatting.
+* Improvement - Optimized product image synchronization to prevent unnecessary repeated uploads and gallery metadata growth.
+* Security - Fixed Cross-Site Request Forgery (CSRF) vulnerabilities in administrative settings by enforcing mandatory nonce validation for settings updates.
+* Security - Fixed saved payment token ownership validation vulnerabilities to prevent customers from using payment methods belonging to other customers.
+* Security - Fixed Square Terminal payment verification to prevent WooCommerce orders from being marked as paid without a successfully verified Square payment.
+
 = 4.7.6 - Sep 24, 2026 =
 * Improvement - Optimized product save and background processing performance to eliminate WooCommerce admin delays.
 * Fixed - Google Pay loading delay on cart and duplicate button display on checkout.
@@ -390,292 +397,3 @@ The Patchstack team will help verify the report, assign a CVE if applicable, and
 * Fixed - PHP warnings for missing Apple domain association file and Front Load Text Domain notices in debug logs.
 * Fixed - Payment idempotency issue causing 'card nonce already used' (card_token_used) errors.
 * Compatibility - Tested and verified compatibility with WordPress 7.1.
-
-= 4.7.5 - July 02, 2026 =
-Fixed – Security enhancement.
-
-= 4.7.4 - May 22, 2026 =
-* Improvements – Enhanced security measures
-
-= 4.7.3 - May 04, 2026 =
-* Fixed - Square sale price sync from Square to WooCommerce.
-* Fixed - Image assignment during Square product sync.
-* Fixed - Inventory count mismatch during Square to WooCommerce sync.
-* Fixed - A vulnerability reported by Patchstack
-* Fixed - Blank Afterpay payment option displayed during checkout.
-
-= 4.7.2 - Mar 16, 2026 =
-* Fixed - A vulnerability reported by Patchstack
-* Fixed - Checkout Tokenization Issue.
-* Improvement - Initialization of Payment Fields
-
-= 4.7.1 =
-* Added - Square Connection Logs.
-* Fixed - Variable product quantity issue when syncing from Square to WooCommerce.
-* Improvement – code optimization.
-
-= 4.6.1 =
-* Improvement - code optimization.
-* Added - compatibility with the latest WordPress.
-
-= 4.6.0 =
-* Added - Support for new variation format to sync product variations in Square options.
-* Fixed - Issue where syncing from Square to WooCommerce with "Create new products" and "Update other products" deleted previously existing products in WooCommerce.
-* Fixed - Issue with variation images not syncing correctly from Square to WooCommerce.
-* Improvement – code optimization.
-
-= 4.5.4 =
-* Added - compatibility with the latest WordPress and WooCommerce.
-* Improvement – code optimization.
-
-= 4.5.3 =
-* Fixed - ACH payment issue fixed.
-
-= 4.5.2 =
-* Added - compatibility with the latest WordPress and WooCommerce.
-* Fixed - All minor/major bugs are resolved
-* Fixed - Support on google pay lagacy checkout.
-
-= 4.5 =
-* Fixed - Issue where "Live" Square account was incorrectly shown as connected on the Square Connect page.
-* Fixed - "Disconnect Square" button not functioning on the Square Connect page.
-* Note - Ensure to launch the seller test account from the Square developer dashboard before connecting your Square Sandbox account.
-* Fixed - 'Place Order' button failing after switching payment methods from Square on the checkout page.
-* Added - Compatibility with the latest version of WordPress and WooCommerce.
-
-= 4.4.9 =
-* Added compatibility with the latest WordPress and WooCommerce.
-
-= 4.4.8 =
-* Fixed - Error occurred durinng product and category sync
-* Fixed - Error appearing on Sync and category issue.
-* Fixed - Error in block checkout compatibility with e-wallet.
-* Fixed - Apple pay verification replaced.
-* Fixed - e-wallet currency compatibility.
-
-= 4.4.7 =
-* Fixed - Error occurred durinng product and category sync
-* Fixed - Error occurred on the checkout page in certain situation
-
-= 4.4.6 =
-* Fixed - Error appearing on checkout page in some cases
-
-= 4.4.2 =
-* NEW - Separated the logs for Sandbox and production mode
-* Fixed - Security patch for issue reported by Patchstack
-* Fixed - Product sync log for deleted products was missing
-* Fixed - Error appearing on checkout page
-
-= 4.4.1 =
-* Added - ACH payment code compatible with Square.
-* Update - Sandbox and production button layout update.
-* Update - Plugin Module page layout update.
-* Update - plugin name update to WC Shop Sync.
-* Update - Update search tags on Blog Tool, Publishing Platform, and CMS - WordPress.org 
-* Update - Update permission scope at the time of authorization. 
-
-= 4.4 =
-* Added - Product sync logs module.
-* Added - Woocommerce Checkout block Support.
-* Fixed - some support fixes.
-* Fixed - some UI fixes.
-
-= 4.3 =
-* Fixed - Minor Bug Fixes
-* Improved - Implemented Security Fixes
-
-= 4.2.9 =
-* code optimization
-
-= 4.2.8 =
-* Fixed - some support fixes.
-
-= 4.2.5 =
-* Added - After Pay Support.
-* Added - Cash App Support.
-* Added - Sandbox Support.
-* Fixed - some support fixes.
-
-= 4.2.2 =
-* Fixed - SCA payment failed issue.
-* Fixed - some support fixes.
-
-= 4.2.1 =
-* Added- Latest freemius SDK.
-
-= 4.2 =
-* Added- ACH Payment method support!
-* Added- Latest Web payment SDK.
-* Fixed- Refund API renewed.
-* Fixed- Support Fixes.
-
-= 4.1.1 =
-* Fixed- Notice fixed!
-* Fixed- Pricing issue with japense and USD.
-* Fixed- Edit on woocommerce updating product.
-* Fixed- decimal points issue fixed.
-* Fixed- Stock fixed.
-
-= 4.1 =
-* Fixed- Force SSL Issue Fixed
-
-= 4.0 =
-* Added - Added new api request replaced with dept api.
-* Added - new UI display.
-* Added - Apple Pay Pay Support Added.
-* Added - Max number of item sync.
-
-
-= 3.8 =
-* Added - Google Pay Support Added
-
-= 3.7.3 =
-* Added - re-review WordPress revamp for Out of Date Libraries,Data Must be Sanitized and Generic function
-
-= 3.7.2 =
-* Added - re-review WordPress revamp according to wordpress.org pattern.
-
-= 3.7 =
-* Added - Cartflow Compatibility with Upsell/DownSell.
-* Added - Buycred For Square compatibility.
-
-= 3.6.6 =
-* Added - New beautify User interface revamp.
-* Fixed - locationId is required on checkout page .
-* Fixed - Access Token Expired issue fixed.
-* Added - user interface changes.
-
-= 3.6.2 =
-* Fixed - CUSTOMERS_WRITE permissions issue fixed.
-
-= 3.6.1 =
-* Fixed - Array notice issue.
-
-
-= 3.6 =
-* Added - Refresh token added to renew from off page. 
-* Added - Code compatibility with API. 
-* Fix - categories checked if exist so update it.
-* Improvement - Square connect authorization.
-
-= 3.5.1 =
-* Added - free api.
-* Fixed- Some error fixed.
-* Fixed- file missing issues.
-
-= 3.5 =
-* Added - code quality.
-* Enhancement – Added compatibility for WordPress 5.3.2
-* Enhancement – Added compatibility for WooCommerce 3.8.1
-
-= 3.2.2 =
-* Update - SDk updated version 2.3.1
-
-= 3.2.1 =
-Fix - Selected payment location.
-
-= 3.2 =
-
-* Added - SCA Integration.
-* Added - replace depreciated with new one api endpoints. 
-* Added - Square Sandbox dashboard integration with v2 api. 
-* Added - Create payment V2 API. 
-* Added - Get payment V2 API. 
-* Added - Cancel payment V2 API. 
-* Added - Refund payment V2 API. 
-
-= 3.1.8 =
-
-* Added - Refund support for reason optional.
-* Fixed- Some error fixed.
-
-= 3.1.4 =
-
-* Added - Square Payment Gateways Support.
-* Added - Refund support.
-* Update- SSL notice code update.
-
-= 3.1.2 =
-
-* Improvement - Square connect authorization.
-
-= 3.1.1 =
-
-* Update - SDk updated.
-
-= 3.1 =
-
-* Improvement - Square connect authorization.
-* Added - Square connect revoke.
-
-= 3.0 =
-
-* Added - Square connect authorization.
-
-= 2.8 =
-
-* Enhancement – CURL code to HTTP API request.
-
-= 2.6 =
-
-* Enhancement – Added compatibility for WordPress 5.0.1 
-* Enhancement – Added compatibility for WooCommerce 3.5.2
-* Enhancement - Manage Stock management conditions.  
-
-= 2.4 =
- 
-* Added - Html escape check.
-* Remove - Conflicts with square multi location.
-* Remove - font size bold conflicts.
-* Added - Support for wc_update_product_stock.
-* Manage - Stock management according to square rule RECEIVE_STOCK,SALE.
-
-= 2.2 =
- 
-* Added - Synchronization Compatibility Multiple attribute with multiples variations WooCommerce to Square.
-* Added - Synchronization Compatibility Multiple attribute with multiples variations Square to WooCommerce.
-
-
-= 2.0 =
-
-* Added - Compatibility single attribute with multiples variations.
-* Added - Sync to square on Added,edit,update or delete event.
-* Update - WooCommerce to Square variations uppercase lowercase compatibility. 
-* Update - Square to WooCommerce variations sync space trims.
-* Update - Improvement in product synchronization.
-* Update - Terminate or delay when other synchronization with.
-
-= 1.5.5 =
-* Optimization - Added compatibility for the latest version of woocommerce.
-
-= 1.5.1 =
-* Optimization - Optimization of code with free and paid conflicts.
-
-= 1.5 =
-* Added - filtration validation with global and custom attributes.
-* Optimization - Organized the code.
-
-= 1.4 =
-* Added - PHP version compatibility checked.
-
-= 1.3 =
-* Added - Compatibility with woocommerce 3.0x .
-* Added - sync multiples variations with starting 2 attributes variable product in free completed in pro version.
-* Update - Add Double attributes with variable product with variations.
-
-= 1.2 =
-* Commit to clean and update code upto standards
-
-= 1.1 =
-* Fixed Conflict with Pro version
-* Tested upto WooCommerce 3.0
-* Tested for WordPress 4.7.3 Compatibility
-
-= 1.0.3 =
-* Small update in backend
-
-= 1.0.1 =
-* Added some backend features
-
-= 1.0 =
-* Initial release

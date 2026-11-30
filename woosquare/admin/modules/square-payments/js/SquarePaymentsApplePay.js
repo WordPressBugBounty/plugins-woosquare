@@ -3,91 +3,120 @@
     const Apay_appId = squareapplepay_params.application_id;
     const Apay_location_id = squareapplepay_params.lid;
 
-    function buildPaymentRequest(payments) {
-        var id_of_div;
-        var total;
-        var total_price;
-        if (jQuery('form.wc-block-checkout__form').length > 0) {
-            id_of_div = jQuery('.wc-block-components-totals-footer-item-tax-value').html();
-            total = id_of_div.split(squareapplepay_params.currency_sym)[1];
-            total_price = parseFloat(total) * 100;
-            var total = total.substring(0, total.length);
-            var total_price = total.toString();
-        } else if (jQuery('form.checkout.woocommerce-checkout').length > 0) {
-            total = jQuery('div#order_review tr.order-total span.woocommerce-Price-amount bdi').html().replace(/<\/?[^>]+(>|$)/g, "").replace(squareapplepay_params.currency_sym, "");;
-
-            //total_price = parseFloat(total) * 100;
-
-            total_price = total.toString();
-
-        } else if (jQuery('body').hasClass('single-product') || jQuery('body').hasClass('woocommerce-cart')) {
-            // Single product page
-            var total_price;
-
-            if (jQuery('body').hasClass('single-product')) {
-                // Check if it's a variable product by looking for variation forms
-                if (jQuery('.variations_form').length > 0) {
-                    // Handle variable product: listen for variation changes and update price
-                    // Get the variation price (inside <ins> tag for sale price, or <span> for regular price)
-                    var variation_price_element = jQuery('.woocommerce-variation-price ins .woocommerce-Price-amount bdi');
-                    if (variation_price_element.length > 0) {
-                        // Sale price is available
-                        total_price = parseFloat(variation_price_element.first().text().replace(squareapplepay_params.currency_sym, '').replace(/[^\d.-]/g, '')).toFixed(2);
-                    } else {
-                        // Regular price
-                        total_price = parseFloat(jQuery('.woocommerce-variation-price .woocommerce-Price-amount bdi').first().text().replace(squareapplepay_params.currency_sym, '').replace(/[^\d.-]/g, '')).toFixed(2);
-                    }
-
-                // Multiply by quantity
-                total_price = (total_price * jQuery('.qty').val()).toFixed(2);
-
-
-            } else {
-                // Simple product page
-                total_price = (squareapplepay_params.get_price * jQuery('.qty').val()).toFixed(2);
-            }
-            } else if (jQuery('body').hasClass('woocommerce-cart')) {
-                // Cart page - Extract total price from the provided HTML structure
-                var cart_total_element = jQuery('.wc-block-components-totals-footer-item-tax-value').first();
-
-            if (cart_total_element.length > 0) {
-                // Extract the total price and clean up any unwanted characters
-                total_price = parseFloat(cart_total_element.text().replace(squareapplepay_params.currency_sym, '').replace(/[^\d.-]/g, '')).toFixed(2);
-            }
-            }
+    function parseMoneyAmount(rawValue) {
+        if (!rawValue) {
+            return null;
+        }
+        var numeric = parseFloat(rawValue.toString().replace(/[^\d.-]/g, ''));
+        if (!isFinite(numeric)) {
+            return null;
+        }
+        return numeric.toFixed(2);
     }
 
-	
-	var total_price = total_price.replace(",", ""); 
-    //var id_of_div = jQuery('div#order_review tr.order-total span.woocommerce-Price-amount bdi').html();
-        //var total = id_of_div.split("span")[2];
-        //var total = total.substring(1, total.length);
-        //var total_price = total.toString(); 
-        return payments.paymentRequest({
-            countryCode: squareapplepay_params.country_code,
-            currencyCode: squareapplepay_params.currency_code,
-            total: {
-                amount: total_price,
-                label: 'Total',
-            },
+    function getApplePayCheckoutBranch() {
+        if (jQuery('form.wc-block-checkout__form').length > 0) {
+            return 'block_checkout';
+        }
+        if (jQuery('form.checkout.woocommerce-checkout').length > 0) {
+            return 'classic_checkout';
+        }
+        if (jQuery('body').hasClass('single-product')) {
+            return 'single_product';
+        }
+        if (jQuery('body').hasClass('woocommerce-cart')) {
+            return 'cart';
+        }
+        return 'unknown';
+    }
+
+    function getApplePayTotalAmount() {
+        var total_price = null;
+        var branch = getApplePayCheckoutBranch();
+
+        if (branch === 'block_checkout' || branch === 'cart') {
+            var footerTotal = document.querySelector('.wc-block-components-totals-footer-item .wc-block-formatted-money-amount');
+            total_price = parseMoneyAmount(footerTotal ? footerTotal.textContent : '') || parseMoneyAmount(squareapplepay_params.order_total);
+        } else if (branch === 'classic_checkout') {
+            var classicTotal = document.querySelector('#order_review tr.order-total .woocommerce-Price-amount');
+            total_price = parseMoneyAmount(classicTotal ? classicTotal.textContent : '') || parseMoneyAmount(squareapplepay_params.order_total);
+        } else if (branch === 'single_product') {
+            if (jQuery('.variations_form').length > 0) {
+                var variation_price_element = jQuery('.woocommerce-variation-price ins .woocommerce-Price-amount bdi');
+                if (variation_price_element.length > 0) {
+                    total_price = parseMoneyAmount(variation_price_element.first().text());
+                } else {
+                    total_price = parseMoneyAmount(jQuery('.woocommerce-variation-price .woocommerce-Price-amount bdi').first().text());
+                }
+                if (total_price !== null) {
+                    total_price = (parseFloat(total_price) * (parseFloat(jQuery('.qty').val()) || 1)).toFixed(2);
+                }
+            } else {
+                total_price = ((parseFloat(squareapplepay_params.get_price) || 0) * (parseFloat(jQuery('.qty').val()) || 1)).toFixed(2);
+            }
+        }
+
+        return total_price;
+    }
+
+    var applePayInstance = null;
+    var applePayPaymentRequest = null;
+    var applePayLastAmount = null;
+    var applePayRefreshing = false;
+    var applePayRefreshPending = false;
+    var applePayTokenizing = false;
+    var applePayInitTimer = null;
+
+    function isApplePaySelected() {
+        var id = 'square_apple_pay' + squareapplepay_params.sandbox;
+        if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() === id) {
+            return true;
+        }
+        return jQuery('.woocommerce-checkout-payment .input-radio:checked').val() === id;
+    }
+
+    function bindApplePayClickHandler() {
+        var applePayButton = document.getElementById('apple-pay-button');
+        if (!applePayButton || applePayButton.dataset.woosquareApayBound === '1') {
+            return;
+        }
+        applePayButton.dataset.woosquareApayBound = '1';
+        applePayButton.addEventListener('click', async function(event) {
+            event.preventDefault();
+            if (applePayTokenizing || !applePayInstance) {
+                return;
+            }
+            applePayTokenizing = true;
+            try {
+                await tokenize(applePayInstance);
+            } catch (e) {
+                // Square surfaces tokenization errors to the shopper.
+            } finally {
+                applePayTokenizing = false;
+            }
         });
     }
 
-
+    function scheduleInitializeApplePay(payments, delayMs) {
+        clearTimeout(applePayInitTimer);
+        applePayInitTimer = setTimeout(function() {
+            var expressPage = jQuery('body').hasClass('single-product') || jQuery('body').hasClass('woocommerce-cart');
+            if (isApplePaySelected() || expressPage) {
+                initializeApplePay(payments);
+            }
+        }, delayMs || 300);
+    }
 
     function express_checkout_init_apple(payments) {
-
         var style = 'style="-apple-pay-button-style:' + squareapplepay_params.ewallet_button_color + ';"'
 
         $('#apple-pay-button').remove();
+        applePayInstance = null;
+        applePayPaymentRequest = null;
+        applePayLastAmount = null;
         $('.apple-pay-button-psingle-product').html('<div id="apple-pay-button" ' + style + ' class="apple-pay-button-single-product"></div>');
         $('.wc-block-cart__payment-options.wp-block-woocommerce-cart-express-payment-block').after('<div id="apple-pay-button" ' + style + ' class="apple-pay-button-single-product"></div>');
-
-        setTimeout(function() {
-            initializeApplePay(payments);
-
-        }, 1500);
-
+        scheduleInitializeApplePay(payments, 500);
     }
 
     async function tokenize(paymentMethod) {
@@ -122,23 +151,21 @@
                 success: function(response) {
                     if (response.success) {
                         hideLoader();
-                        // Correct way to access the redirect_url
-                        window.location.href = response.data.redirect_url; // Redirect on success
+                        window.location.href = response.data.redirect_url;
                     } else {
                         hideLoader();
-                        console.error(response.error);
                     }
                 },
                 error: function(err) {
                     hideLoader();
-                    console.error('AJAX error:', err);
                 }
                 });
             } else {
                 var $form = jQuery('form.woocommerce-checkout, form.wc-block-checkout__form, form#order_review');
+                var selectedPay = jQuery("input[name=radio-control-wc-payment-method-options]:checked").val();
                 $form.find('.square-nonce').remove();
                 $form.append('<input type="hidden" class="square-nonce" name="square_nonce" value="' + tokenResult.token + '" />');
-                if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
+                if (selectedPay == 'square_apple_pay' + squareapplepay_params.sandbox) {
                     jQuery(".wc-block-components-checkout-place-order-button").trigger("click");
                 } else {
                     $form.submit();
@@ -146,7 +173,8 @@
                 hideLoader();
             }
 
-            // return tokenResult;
+        } else if (String(tokenResult.status || '').toUpperCase() === 'CANCEL') {
+            return;
         } else {
             let errorMessage = tokenResult.status;
             if (tokenResult.errors) {
@@ -158,40 +186,58 @@
 
 
     async function initializeApplePay(payments) {
+        if (applePayTokenizing || !document.getElementById('apple-pay-button')) {
+            return;
+        }
 
+        var total = getApplePayTotalAmount();
+        if (total === null) {
+            return;
+        }
+        total = total.toString().replace(/,/g, '');
 
-
-        const paymentRequest = buildPaymentRequest(payments)
-        const applePay = await payments.applePay(paymentRequest);
-        // Note: You do not need to `attach` applePay.
-
-
-        setTimeout(function() {
-            const cardButton = document.getElementById(
-                'apple-pay-button'
-            );
-
-            async function handlePaymentMethodSubmissionapplep(event, paymentMethod) {
-                event.preventDefault();
-                try {
-                    await tokenize(paymentMethod);
-                } catch (e) {
-                    console.error(e.message);
-                }
-            }
-
-            //Checkpoint 2
-            if (applePay !== undefined) {
-                const applePayButton = document.getElementById('apple-pay-button');
-
-                applePayButton.addEventListener('click', async function(event) {
-                    await handlePaymentMethodSubmissionapplep(event, applePay);
+        if (applePayInstance && applePayPaymentRequest && typeof applePayPaymentRequest.update === 'function') {
+            if (applePayLastAmount !== total) {
+                applePayPaymentRequest.update({
+                    total: {
+                        amount: total,
+                        label: 'Total'
+                    }
                 });
+                applePayLastAmount = total;
             }
+            bindApplePayClickHandler();
+            return;
+        }
 
-
-        }, 2000);
-        return applePay;
+        if (applePayRefreshing) {
+            applePayRefreshPending = true;
+            return;
+        }
+        applePayRefreshing = true;
+        try {
+            applePayPaymentRequest = payments.paymentRequest({
+                countryCode: squareapplepay_params.country_code,
+                currencyCode: squareapplepay_params.currency_code,
+                total: {
+                    amount: total,
+                    label: 'Total'
+                }
+            });
+            applePayInstance = await payments.applePay(applePayPaymentRequest);
+            applePayLastAmount = total;
+            bindApplePayClickHandler();
+        } catch (e) {
+            applePayInstance = null;
+            applePayPaymentRequest = null;
+            applePayLastAmount = null;
+        } finally {
+            applePayRefreshing = false;
+            if (applePayRefreshPending) {
+                applePayRefreshPending = false;
+                initializeApplePay(payments);
+            }
+        }
     }
 
     function showLoader() {
@@ -227,79 +273,28 @@
     }
 
     document.addEventListener('DOMContentLoaded', async function() {
-
-
         if (!window.Square) {
             throw new Error('Square.js failed to load properly');
         }
         const payments = window.Square.payments(Apay_appId, Apay_location_id);
 
-        let applePay;
+        scheduleInitializeApplePay(payments, 500);
 
         jQuery(document.body).on('updated_checkout', function() {
-            try {
-                applePay = initializeApplePay(payments);
-        } catch (e) {
-            jQuery("#browser_support_msg").text("Apple Pay is not available on this browser.");
-            document.getElementById("apple-pay-button").style.display = "none";
-        }
+            scheduleInitializeApplePay(payments, 300);
         });
-        setTimeout(function() {
-            if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
 
-                try {
-                    if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
-                        applePay = initializeApplePay(payments);
-                    }
-                } catch (e) {
-                    jQuery("#browser_support_msg").text("Apple Pay is not available on this browser.");
-                    document.getElementById("apple-pay-button").style.display = "none";
-                    return;
-                }
-            }
-        }, 500);
-        jQuery(document).on('change', 'body.woocommerce-checkout', function() {
-            setTimeout(() => {
-                if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
-                    setTimeout(function() {
-                        try {
-                            if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
-                                applePay = initializeApplePay(payments);
-                            }
-                        } catch (e) {
-                            jQuery("#browser_support_msg").text("Apple Pay is not available on this browser.");
-                            document.getElementById("apple-pay-button").style.display = "none";
-                            return;
-                        }
-                    }, 500);
-                }
-            }, 1000);
-        })
-        jQuery('form.wc-block-checkout__form').on('change', "input[name=radio-control-wc-payment-method-options]", function() {
-            if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
-                setTimeout(function() {
-                    try {
-                        if (jQuery("input[name=radio-control-wc-payment-method-options]:checked").val() == 'square_apple_pay' + squareapplepay_params.sandbox) {
-                            applePay = initializeApplePay(payments);
-                        }
-                    } catch (e) {
-                        jQuery("#browser_support_msg").text("Apple Pay is not available on this browser.");
-                        document.getElementById("apple-pay-button").style.display = "none";
-                        return;
-                    }
-                }, 500);
-            }
+        jQuery(document.body).on('change', 'input[name=radio-control-wc-payment-method-options], .woocommerce-checkout-payment .input-radio', function() {
+            scheduleInitializeApplePay(payments, 300);
         });
 
         // Check if we are on the single product page
         if ($('body').hasClass('single-product') || $('body').hasClass('woocommerce-cart')) {
-            // Add Apple Pay button to single product page, for example below "Add to Cart" button
             if (!$('#apple-pay-button').length) {
                 $('.single_add_to_cart_button').after('<div id="apple-pay-button"></div>');
             }
 
-            // Call the initializeApplePay function with appropriate parameters (e.g., payments object)
-            initializeApplePay(payments);
+            scheduleInitializeApplePay(payments, 500);
 
             // Flag to prevent multiple executions of the same event
             let isEventTriggered = false;

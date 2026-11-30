@@ -100,6 +100,7 @@ function square_settings_page() {
 			}
 
 			update_option( 'html_sync_des', isset( $_POST['html_sync_des'] ) ? sanitize_text_field( wp_unslash( $_POST['html_sync_des'] ) ) : 0 );
+			update_option( 'square_html_sync_des', isset( $_POST['square_html_sync_des'] ) ? sanitize_text_field( wp_unslash( $_POST['square_html_sync_des'] ) ) : 0 );
 			if ( isset( $_POST['enable_woosquare_new_variation_format'] ) || ( defined( 'WOOSQU_PLUS_LABEL' ) && 'WC Shop Sync Pro' === WOOSQU_PLUS_LABEL ) ) {
 				update_option( 'enable_woosquare_new_variation_format', isset( $_POST['enable_woosquare_new_variation_format'] ) ? sanitize_text_field( wp_unslash( $_POST['enable_woosquare_new_variation_format'] ) ) : 0 );
 			}

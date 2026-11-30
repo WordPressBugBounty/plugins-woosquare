@@ -595,7 +595,7 @@ class WooSquareACHPayment_Gateway extends WC_Payment_Gateway {
 			if ( isset( $result->payment->id ) && 'PENDING' === $result->payment->status ) {
 
 				// Payment complete.
-				$order->add_meta_data( 'woosquare_transaction_id', $result->payment->id, true );
+				woosquare_set_order_square_payment_id( $order, $result->payment->id );
 				$amount = number_format( $result->payment->amount_money->amount / 100, 2 ); // Assuming amount is in cents.
 				// Mark as on-hold.
 				// Translators: %1$s is the message, %2$s is the payment ID.
@@ -614,7 +614,7 @@ class WooSquareACHPayment_Gateway extends WC_Payment_Gateway {
 
 				// Payment complete.
 				$order->payment_complete( $result->payment->id );
-				$order->add_meta_data( 'woosquare_transaction_id', $result->payment->id, true );
+				woosquare_set_order_square_payment_id( $order, $result->payment->id );
 				// Translators: %1$s is the message, %2$s is the payment ID.
 				$complete_message = sprintf( __( 'Square charge complete %1$s (Charge ID: %2$s)', 'wpexpert-square' ), $msg, $result->payment->id );
 				$order->add_order_note( $complete_message );
@@ -623,7 +623,7 @@ class WooSquareACHPayment_Gateway extends WC_Payment_Gateway {
 				$this->log( "Success: $complete_message" );
 
 			} else {
-				$order->add_meta_data( 'woosquare_transaction_id', $result->payment->id, true );
+				woosquare_set_order_square_payment_id( $order, $result->payment->id );
 
 				// Mark as on-hold.
 				// Translators: %1$s is the message, %2$s is the payment ID.

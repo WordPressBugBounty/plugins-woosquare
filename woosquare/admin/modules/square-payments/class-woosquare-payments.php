@@ -115,9 +115,14 @@ class WooSquare_Payments {
 			include_once $asset_path;
 		}
 		// Includes.
-		include_once __DIR__ . '/class-woosquare-plus-gateway.php';
-		// Includes.
-		include_once __DIR__ . '/class-woosquare-plus-gateway-recurring-renew.php';
+		$gateway_main      = __DIR__ . '/class-woosquare-plus-gateway.php';
+		$gateway_recurring = __DIR__ . '/class-woosquare-plus-gateway-recurring-renew.php';
+		if ( file_exists( $gateway_main ) ) {
+			include_once $gateway_main;
+		}
+		if ( file_exists( $gateway_recurring ) ) {
+			include_once $gateway_recurring;
+		}
 
 		return true;
 	}
@@ -162,8 +167,12 @@ class WooSquare_Payments {
 	 */
 	public function wooplus_apple_pay_domain_verification() {
 
-		if ( isset( $_POST['verify_apple_nonce'] ) && ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['verify_apple_nonce'] ) ), 'apple-domain-verification-nonce' ) ) {
-			exit;
+		// WP-1165: Mandatory nonce + capability (same action/field as payment settings UI).
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Cheatin&#8217; huh?', 'woosquare-square' ) );
+		}
+		if ( ! isset( $_POST['verify_apple_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['verify_apple_nonce'] ) ), 'apple-domain-verification-nonce' ) ) {
+			wp_die( esc_html__( 'Cheatin&#8217; huh?', 'woosquare-square' ) );
 		}
 
 		$token = get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) );
@@ -288,15 +297,36 @@ class WooSquare_Payments {
 		$output['billing_last_name']  = isset( $output['billing_last_name'] ) && ! empty( $output['billing_last_name'] ) ? $output['billing_last_name'] : '';
 		$output['billing_email']      = isset( $output['billing_email'] ) && ! empty( $output['billing_email'] ) ? $output['billing_email'] : $user->user_email;
 
+		$billing_defaults = array(
+			'billing_address_1' => '',
+			'billing_address_2' => '',
+			'billing_city'      => '',
+			'billing_state'     => '',
+			'billing_postcode'  => '',
+			'billing_country'   => '',
+			'billing_phone'     => '',
+			'shipping_address_1' => '',
+			'shipping_address_2' => '',
+			'shipping_city'      => '',
+			'shipping_state'     => '',
+			'shipping_postcode'  => '',
+			'shipping_country'   => '',
+		);
+		foreach ( $billing_defaults as $field_key => $default_value ) {
+			if ( ! isset( $output[ $field_key ] ) ) {
+				$output[ $field_key ] = $default_value;
+			}
+		}
+
 		$location_id = get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) );
 
 		$shipping_address = array(
-			'address_line_1'                  => ( isset( $output['shipping_address_1'] ) ) ? $output['shipping_address_1'] : $output['billing_address_1'],
-			'address_line_2'                  => ( isset( $output['shipping_address_2'] ) ) ? $output['shipping_address_2'] : $output['billing_address_2'],
-			'locality'                        => ( isset( $output['shipping_city'] ) ) ? $output['shipping_city'] : $output['billing_city'],
-			'administrative_district_level_1' => ( isset( $output['shipping_state'] ) ) ? $output['shipping_state'] : $output['billing_state'],
-			'postal_code'                     => ( isset( $output['shipping_postcode'] ) ) ? $output['shipping_postcode'] : $output['billing_postcode'],
-			'country'                         => ( isset( $output['shipping_country'] ) ) ? $output['shipping_country'] : $output['billing_country'],
+			'address_line_1'                  => ( isset( $output['shipping_address_1'] ) && '' !== $output['shipping_address_1'] ) ? $output['shipping_address_1'] : $output['billing_address_1'],
+			'address_line_2'                  => ( isset( $output['shipping_address_2'] ) && '' !== $output['shipping_address_2'] ) ? $output['shipping_address_2'] : $output['billing_address_2'],
+			'locality'                        => ( isset( $output['shipping_city'] ) && '' !== $output['shipping_city'] ) ? $output['shipping_city'] : $output['billing_city'],
+			'administrative_district_level_1' => ( isset( $output['shipping_state'] ) && '' !== $output['shipping_state'] ) ? $output['shipping_state'] : $output['billing_state'],
+			'postal_code'                     => ( isset( $output['shipping_postcode'] ) && '' !== $output['shipping_postcode'] ) ? $output['shipping_postcode'] : $output['billing_postcode'],
+			'country'                         => ( isset( $output['shipping_country'] ) && '' !== $output['shipping_country'] ) ? $output['shipping_country'] : $output['billing_country'],
 		);
 
 		$url     = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/customers/search';
@@ -332,13 +362,28 @@ class WooSquare_Payments {
 			)
 		);
 
-		$user = wp_get_current_user();
-		if ( ! empty( $search_customer->customers[0]->id ) ) {
-			$square_customer_id = $search_customer->customers[0]->id;
-			update_user_meta( $user->ID, '_square_customer_id', $square_customer_id );
-		} else {
-
-			$customer_id = wp_rand();
+		$user               = wp_get_current_user();
+		$square_customer_id = '';
+		if ( ! empty( $search_customer->customers ) && is_array( $search_customer->customers ) ) {
+			foreach ( $search_customer->customers as $candidate ) {
+				$candidate_email = ! empty( $candidate->email_address ) ? strtolower( sanitize_email( $candidate->email_address ) ) : '';
+				$billing_email   = strtolower( sanitize_email( $output['billing_email'] ) );
+				if ( '' === $candidate_email || $candidate_email !== $billing_email ) {
+					continue;
+				}
+				$square_customer_id = $candidate->id;
+				$this->maybe_store_square_customer_for_user( $candidate, $square_customer_id );
+				break;
+			}
+		}
+		if ( empty( $square_customer_id ) ) {
+			$user          = wp_get_current_user();
+			$account_email = ( $user && ! empty( $user->user_email ) ) ? strtolower( sanitize_email( $user->user_email ) ) : '';
+			$billing_email = strtolower( sanitize_email( $output['billing_email'] ) );
+			$reference_id  = __( 'Guest', 'woosquare' );
+			if ( $user && $user->ID > 0 && '' !== $account_email && $account_email === $billing_email ) {
+				$reference_id = (string) $user->ID;
+			}
 
 			$url     = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/customers';
 			$headers = array(
@@ -354,7 +399,7 @@ class WooSquare_Payments {
 				'email_address' => $output['billing_email'],
 				'address'       => $shipping_address,
 				'phone_number'  => $output['billing_phone'],
-				'reference_id'  => $customer_id ? (string) $customer_id : __( 'Guest', 'woosquare' ),
+				'reference_id'  => $reference_id,
 			);
 
 			$response = wp_remote_post(
@@ -363,13 +408,12 @@ class WooSquare_Payments {
 					'method'      => 'POST',
 					'headers'     => $headers,
 					'httpversion' => '1.0',
-					'sslverify'   => false,
+					'sslverify'   => true,
 					'body'        => wp_json_encode( $customer_data ),
 				)
 			);
 
 			if ( is_wp_error( $response ) ) {
-				// Handle error.
 				$error_message = $response->get_error_message();
 				$this->log( 'Square API Error: ' . $error_message );
 			} else {
@@ -377,14 +421,19 @@ class WooSquare_Payments {
 
 				if ( isset( $square_customer['customer']['id'] ) ) {
 					$square_customer_id = $square_customer['customer']['id'];
-					if ( ! empty( $square_customer_id ) ) {
-						update_user_meta( $user->ID, '_square_customer_id', $square_customer_id );
+					if ( ! empty( $square_customer['customer'] ) ) {
+						$this->maybe_store_square_customer_for_user( $square_customer['customer'], $square_customer_id );
 					}
 				}
 			}
 		}
 
-		if ( isset( $device_id ) && 'PAIRED' === $device_id->device_code->status ) {
+		$device_is_paired = is_object( $device_id )
+			&& isset( $device_id->device_code )
+			&& is_object( $device_id->device_code )
+			&& isset( $device_id->device_code->status )
+			&& 'PAIRED' === $device_id->device_code->status;
+		if ( $device_is_paired ) {
 			$total_price     = isset( $_POST['total_price'] ) ? sanitize_text_field( wp_unslash( $_POST['total_price'] ) ) : 0;
 			$idempotency_key = uniqid();
 			$data            = array(
@@ -464,6 +513,20 @@ class WooSquare_Payments {
 				)
 			)
 		);
+		if ( ! is_object( $result ) ) {
+			$result = (object) array(
+				'checkout' => (object) array(
+					'status' => '',
+				),
+			);
+		} elseif ( ! isset( $result->checkout ) || ! is_object( $result->checkout ) ) {
+			$result->checkout = (object) array(
+				'status' => '',
+			);
+		} elseif ( ! isset( $result->checkout->status ) ) {
+			$result->checkout->status = '';
+		}
+
 		echo wp_json_encode(
 			array(
 				'result'      => 'Result_Status',
@@ -600,7 +663,27 @@ class WooSquare_Payments {
 		$product_id   = isset( $_POST['product_id'] ) ? intval( wp_unslash( $_POST['product_id'] ) ) : 0;
 		$variation_id = isset( $_POST['variation_id'] ) ? intval( wp_unslash( $_POST['variation_id'] ) ) : 0;
 		$quantity     = isset( $_POST['quantity'] ) ? intval( wp_unslash( $_POST['quantity'] ) ) : 1;
-		$_payid       = isset( $_POST['_payid'] ) ? sanitize_text_field( wp_unslash( $_POST['_payid'] ) ) : 0;
+		$_payid       = isset( $_POST['_payid'] ) ? sanitize_text_field( wp_unslash( $_POST['_payid'] ) ) : '';
+
+		// WP-1152: Express checkout may only use Apple/Google Pay gateways with a Square payment nonce.
+		if ( '' === $square_token || 0 === strpos( $square_token, 'ccof:' ) ) {
+			wp_send_json_error( array( 'error' => 'Payment token is required.' ) );
+		}
+
+		$sandbox_suffix   = (string) get_transient( 'is_sandbox' );
+		$express_gateways = array(
+			'square_google_pay' . $sandbox_suffix,
+			'square_apple_pay' . $sandbox_suffix,
+		);
+		if ( ! in_array( $_payid, $express_gateways, true ) ) {
+			wp_send_json_error( array( 'error' => 'Invalid payment method for express checkout.' ) );
+		}
+
+		$all_gateways = WC()->payment_gateways()->payment_gateways();
+		$gateway      = isset( $all_gateways[ $_payid ] ) ? $all_gateways[ $_payid ] : null;
+		if ( ! $gateway || ! isset( $gateway->enabled ) || 'yes' !== $gateway->enabled ) {
+			wp_send_json_error( array( 'error' => 'Payment gateway is not available.' ) );
+		}
 
 		// Create a new WooCommerce order programmatically.
 		$order = wc_create_order();
@@ -633,8 +716,6 @@ class WooSquare_Payments {
 		$order->calculate_totals();
 		$order->update_status( 'pending' );
 		$order->set_payment_method( $_payid );
-
-		$gateway = WC()->payment_gateways->payment_gateways()[ $_payid ] ?? null;
 
 		if ( $gateway ) {
 			$result = $gateway->process_payment( $order->get_id() );
@@ -832,9 +913,13 @@ class WooSquare_Payments {
 			'express_checkout_enabled' => ( ! empty( $woocommerce_enable_express_checkout ) && '1' === $woocommerce_enable_express_checkout ? 'yes' : 'no' ), // Express Checkout.
 		);
 
-		// Serialize and save the array.
-		$arraytosave_serialize = $arraytosave;
-		update_option( 'woocommerce_square_plus' . get_transient( 'is_sandbox' ) . '_settings', $arraytosave_serialize );
+		if ( '' === trim( (string) $arraytosave['title'] ) ) {
+			$arraytosave['title'] = __( 'Credit card (Square)', 'woosquare' );
+		}
+		if ( '' === trim( (string) $arraytosave['description'] ) ) {
+			$arraytosave['description'] = __( 'Pay with your credit card via Square.', 'woosquare' );
+		}
+		update_option( 'woocommerce_square_plus' . get_transient( 'is_sandbox' ) . '_settings', $arraytosave );
 
 		$woocommerce_square_google_pay_settings = get_option( 'woocommerce_square_google_pay' . get_transient( 'is_sandbox' ) . '_settings' );
 		if ( ! is_array( $woocommerce_square_google_pay_settings ) ) {
@@ -1094,6 +1179,99 @@ class WooSquare_Payments {
 	}
 
 	/**
+	 * Whether a Square customer object or array is bound to the current user.
+	 *
+	 * @param object|array $customer Square customer.
+	 * @param int          $user_id  Woo user ID.
+	 * @return bool
+	 */
+	private function square_customer_belongs_to_user( $customer, $user_id ) {
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 || empty( $customer ) ) {
+			return false;
+		}
+
+		$reference_id = '';
+		$email        = '';
+		if ( is_object( $customer ) ) {
+			$reference_id = ! empty( $customer->reference_id ) ? (string) $customer->reference_id : '';
+			$email        = ! empty( $customer->email_address ) ? strtolower( sanitize_email( $customer->email_address ) ) : '';
+		} elseif ( is_array( $customer ) ) {
+			$reference_id = ! empty( $customer['reference_id'] ) ? (string) $customer['reference_id'] : '';
+			$email        = ! empty( $customer['email_address'] ) ? strtolower( sanitize_email( $customer['email_address'] ) ) : '';
+		}
+
+		if ( $reference_id === (string) $user_id ) {
+			return true;
+		}
+
+		$user          = get_userdata( $user_id );
+		$account_email = ( $user && ! empty( $user->user_email ) ) ? strtolower( sanitize_email( $user->user_email ) ) : '';
+		return ( '' !== $account_email && $email === $account_email );
+	}
+
+	/**
+	 * Store Square customer id on the user only when Square binds that customer to the account.
+	 *
+	 * @param object|array $customer           Square customer.
+	 * @param string       $square_customer_id Square customer id.
+	 * @return void
+	 */
+	private function maybe_store_square_customer_for_user( $customer, $square_customer_id ) {
+		$user_id = get_current_user_id();
+		if ( $user_id > 0 && ! empty( $square_customer_id ) && $this->square_customer_belongs_to_user( $customer, $user_id ) ) {
+			update_user_meta( $user_id, '_square_customer_id', $square_customer_id );
+		}
+	}
+
+	/**
+	 * Confirm a Square card belongs to a Woo user via reference_id or customer email.
+	 *
+	 * @param object $card    Square card object.
+	 * @param int    $user_id Woo user ID.
+	 * @param string $token   Square access token.
+	 * @return bool
+	 */
+	private function square_card_belongs_to_user( $card, $user_id, $token ) {
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 || empty( $card ) ) {
+			return false;
+		}
+
+		$reference_id = ! empty( $card->reference_id ) ? (string) $card->reference_id : '';
+		if ( $reference_id === (string) $user_id ) {
+			return true;
+		}
+
+		if ( empty( $card->customer_id ) || empty( $token ) ) {
+			return false;
+		}
+
+		$url      = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/customers/' . rawurlencode( $card->customer_id );
+		$response = wp_remote_get(
+			$url,
+			array(
+				'headers'     => array(
+					'Accept'        => 'application/json',
+					'Authorization' => 'Bearer ' . $token,
+					'Content-Type'  => 'application/json',
+					'Cache-Control' => 'no-cache',
+				),
+				'httpversion' => '1.0',
+				'sslverify'   => true,
+				'timeout'     => 30,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return false;
+		}
+
+		$result = json_decode( wp_remote_retrieve_body( $response ) );
+		return ( ! empty( $result->customer ) && $this->square_customer_belongs_to_user( $result->customer, $user_id ) );
+	}
+
+	/**
 	 * Retrieves the saved Square card ID and customer ID using a payment token.
 	 *
 	 * This function handles the retrieval of a saved Square card ID and its associated customer ID
@@ -1143,6 +1321,12 @@ class WooSquare_Payments {
 			}
 		}
 
+		// WP-1151: Token must belong to the Square card gateway for this environment.
+		$expected_gateway = 'square_plus' . get_transient( 'is_sandbox' );
+		if ( method_exists( $wc_payment_tokens, 'get_gateway_id' ) && (string) $wc_payment_tokens->get_gateway_id() !== (string) $expected_gateway ) {
+			wp_send_json_error( array( 'message' => esc_html__( 'Invalid payment token.', 'woosquare-square' ) ), 403 );
+		}
+
 		// Get the Square card ID from token
 		$customer_card_id = $wc_payment_tokens->get_token();
 
@@ -1171,7 +1355,7 @@ class WooSquare_Payments {
 			array(
 				'headers'     => $headers,
 				'httpversion' => '1.0',
-				'sslverify'   => false,
+				'sslverify'   => true,
 				'timeout'     => 30,
 			)
 		);
@@ -1184,6 +1368,10 @@ class WooSquare_Payments {
 
 		if ( ! isset( $result->card->id ) || ! isset( $result->card->customer_id ) ) {
 			wp_send_json_error( array( 'message' => esc_html__( 'Invalid card data received from Square.', 'woosquare-square' ) ), 400 );
+		}
+
+		if ( (int) $current_user_id === (int) $token_user_id && ! $this->square_card_belongs_to_user( $result->card, $current_user_id, $token ) ) {
+			wp_send_json_error( array( 'message' => esc_html__( 'Access denied. You can only access your own payment tokens.', 'woosquare-square' ) ), 403 );
 		}
 
 		$data = array(
@@ -1238,6 +1426,37 @@ class WooSquare_Payments {
 		$location_id                      = get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) );
 
 		$card_nonce = isset( $_POST['card_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['card_nonce'] ) ) : '';
+		if ( 0 === strpos( $card_nonce, 'ccof:' ) ) {
+			echo wp_json_encode(
+				array(
+					'customer_id' => '',
+					'card_id'     => '',
+					'message'     => __( 'Unable to process payment. Please try again.', 'woosquare' ),
+				)
+			);
+			die();
+		}
+
+		$user          = wp_get_current_user();
+		$account_email = ( $user && ! empty( $user->user_email ) ) ? strtolower( sanitize_email( $user->user_email ) ) : '';
+		$billing_email = isset( $output['billing_email'] ) ? strtolower( sanitize_email( $output['billing_email'] ) ) : '';
+		$lookup_email  = $billing_email;
+		if ( $user && $user->ID > 0 && '' !== $account_email ) {
+			$lookup_email = $account_email;
+		}
+
+		$card_reference = '';
+		if ( $user && $user->ID > 0 ) {
+			$card_reference = (string) $user->ID;
+		} else {
+			$card_reference = wp_generate_password( 20, false );
+			if ( function_exists( 'WC' ) && WC()->session ) {
+				if ( ! WC()->session->has_session() ) {
+					WC()->session->set_customer_session_cookie( true );
+				}
+				WC()->session->set( 'woosquare_guest_card_ref', $card_reference );
+			}
+		}
 
 		$billing_address_1 = ( isset( $output['billing_address_1'] ) ) ? $output['billing_address_1'] : '';
 		$billing_address_2 = ( isset( $output['billing_address_2'] ) ) ? $output['billing_address_2'] : '';
@@ -1266,7 +1485,7 @@ class WooSquare_Payments {
 			'query' => array(
 				'filter' => array(
 					'email_address' => array(
-						'exact' => isset( $output['billing_email'] ) ? $output['billing_email'] : '',
+						'exact' => $lookup_email,
 					),
 				),
 			),
@@ -1278,28 +1497,36 @@ class WooSquare_Payments {
 				'method'      => 'POST',
 				'headers'     => $headers,
 				'httpversion' => '1.0',
-				'sslverify'   => false,
+				'sslverify'   => true,
 				'body'        => wp_json_encode( $customer_data ),
 			)
 		);
 
-		$search_customer = json_decode( wp_remote_retrieve_body( $search_response ) );
-
-		$user               = wp_get_current_user();
+		$search_customer    = json_decode( wp_remote_retrieve_body( $search_response ) );
 		$square_customer_id = '';
 
-		if ( ! empty( $search_customer->customers[0]->id ) ) {
-			$square_customer_id = $search_customer->customers[0]->id;
-			update_user_meta( $user->ID, '_square_customer_id', $square_customer_id );
-		} else {
-			$customer_id = wp_rand();
-			$body        = array(
-				'given_name'    => isset( $output['shipping_first_name'] ) ? $output['shipping_first_name'] : $output['billing_first_name'],
-				'family_name'   => isset( $output['shipping_last_name'] ) ? $output['shipping_last_name'] : $output['billing_last_name'],
-				'email_address' => $output['billing_email'],
+		if ( ! empty( $search_customer->customers ) && is_array( $search_customer->customers ) ) {
+			foreach ( $search_customer->customers as $candidate ) {
+				$candidate_email = ! empty( $candidate->email_address ) ? strtolower( sanitize_email( $candidate->email_address ) ) : '';
+				if ( '' === $candidate_email || $candidate_email !== $lookup_email ) {
+					continue;
+				}
+				$square_customer_id = $candidate->id;
+				$this->maybe_store_square_customer_for_user( $candidate, $square_customer_id );
+				break;
+			}
+		}
+
+		if ( empty( $square_customer_id ) ) {
+			$create_email = ( $user && $user->ID > 0 && '' !== $account_email ) ? $account_email : $billing_email;
+			$reference_id = ( $user && $user->ID > 0 ) ? (string) $user->ID : $card_reference;
+			$body         = array(
+				'given_name'    => isset( $output['shipping_first_name'] ) ? $output['shipping_first_name'] : ( isset( $output['billing_first_name'] ) ? $output['billing_first_name'] : '' ),
+				'family_name'   => isset( $output['shipping_last_name'] ) ? $output['shipping_last_name'] : ( isset( $output['billing_last_name'] ) ? $output['billing_last_name'] : '' ),
+				'email_address' => $create_email,
 				'address'       => $shipping_address,
-				'phone_number'  => $output['billing_phone'],
-				'reference_id'  => $customer_id ? (string) $customer_id : __( 'Guest', 'woosquare' ),
+				'phone_number'  => isset( $output['billing_phone'] ) ? $output['billing_phone'] : '',
+				'reference_id'  => $reference_id,
 			);
 
 			$url     = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/customers';
@@ -1316,7 +1543,7 @@ class WooSquare_Payments {
 					'method'      => 'POST',
 					'headers'     => $headers,
 					'httpversion' => '1.0',
-					'sslverify'   => false,
+					'sslverify'   => true,
 					'body'        => wp_json_encode( $body ),
 				)
 			);
@@ -1325,8 +1552,8 @@ class WooSquare_Payments {
 
 			if ( isset( $square_customer['customer']['id'] ) ) {
 				$square_customer_id = $square_customer['customer']['id'];
-				if ( ! empty( $square_customer_id ) ) {
-					update_user_meta( $user->ID, '_square_customer_id', $square_customer_id );
+				if ( ! empty( $square_customer['customer'] ) ) {
+					$this->maybe_store_square_customer_for_user( $square_customer['customer'], $square_customer_id );
 				}
 			} else {
 				// If customer creation fails, we'll still try to create the card without customer_id.
@@ -1352,7 +1579,8 @@ class WooSquare_Payments {
 
 			$idempotency_key = uniqid();
 			$card_data       = array(
-				'cardholder_name' => $billing_first_name . ' ' . $billing_last_name,
+				'cardholder_name' => trim( $billing_first_name . ' ' . $billing_last_name ),
+				'reference_id'    => $card_reference,
 			);
 
 			// Only add customer_id if we have one.
@@ -1384,7 +1612,7 @@ class WooSquare_Payments {
 							'method'      => 'POST',
 							'headers'     => $headers,
 							'httpversion' => '1.0',
-							'sslverify'   => false,
+							'sslverify'   => true,
 							'body'        => wp_json_encode( $body ),
 						)
 					)

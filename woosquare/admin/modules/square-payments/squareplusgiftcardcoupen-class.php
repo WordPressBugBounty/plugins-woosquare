@@ -5,9 +5,6 @@
  * @package Woosquare_Plus
  */
 
-if ( empty( session_id() ) && ! headers_sent() ) {
-	session_start();
-}
 $square_gift_card_id = 'square_gift_card_coupen_pay';
 global $token;
 $token = get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) );
@@ -91,7 +88,7 @@ function sqaure_redeem_coupen_code_cancel_payment() {
 				$result = wp_json_encode( $result );
 				delete_transient( 'sq_gift_card_data' );
 				delete_transient( 'woosquare_giftcard_fees' );
-				unset( $_SESSION['sq_square_gift_amount'] );
+				woosquare_unset_gift_session_amount();
 				echo esc_html( $result );
 
 			} elseif ( ! empty( $result->errors ) ) {
@@ -99,7 +96,7 @@ function sqaure_redeem_coupen_code_cancel_payment() {
 				$result = wp_json_encode( $result );
 				delete_transient( 'sq_gift_card_data' );
 				delete_transient( 'woosquare_giftcard_fees' );
-				unset( $_SESSION['sq_square_gift_amount'] );
+				woosquare_unset_gift_session_amount();
 				echo esc_html( $result );
 			} elseif ( 'VOIDED' === $result->payment->card_details->status
 				||
@@ -110,7 +107,7 @@ function sqaure_redeem_coupen_code_cancel_payment() {
 				delete_transient( 'sq_gift_card_data' );
 				delete_transient( 'woosquare_giftcard_fees' );
 				delete_transient( 'squ_giftfee' );
-				unset( $_SESSION['sq_square_gift_amount'] );
+				woosquare_unset_gift_session_amount();
 				wp_send_json_success( $result );
 
 			}
@@ -485,7 +482,7 @@ function payment_scripts_giftcardpay() {
 	$country_code                = get_country_codes( $currency_cod );
 
 	if ( empty( get_transient( 'squ_giftfee_session' ) ) ) {
-		unset( $_SESSION['sq_square_gift_amount'] );
+		woosquare_unset_gift_session_amount();
 		delete_transient( 'sq_gift_card_data' );
 	}
 	$giftcardd_transient = get_transient( 'sq_gift_card_data' );
@@ -666,7 +663,7 @@ function woosquare_checkout_order_processed_square_capture( $order ) {
 				$msg = '';
 			}
 
-			unset( $_SESSION['sq_square_gift_amount'] );
+			woosquare_unset_gift_session_amount();
 			delete_transient( 'sq_gift_card_data' );
 
 			delete_transient( 'squ_giftfee' );

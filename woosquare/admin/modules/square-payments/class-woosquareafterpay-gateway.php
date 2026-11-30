@@ -644,7 +644,7 @@ class WooSquareAfterPay_Gateway extends WC_Payment_Gateway {
 				// Payment complete.
 				$order->payment_complete( $result->payment->id );
 				$amount = number_format( $result->payment->amount_money->amount / 100, 2 ); // Assuming amount is in cents.
-				$order->add_meta_data( 'woosquare_transaction_id', $result->payment->id, true );
+				woosquare_set_order_square_payment_id( $order, $result->payment->id );
 				// translators: %1$s is the message, %2$s is the payment ID.
 				$complete_message = sprintf( __( 'Square AfterPay Payment %1$s complete for $%3$s (Transaction ID: %2$s).', 'woosquare' ), $sandbox_prefix, $result->payment->id, $amount );
 				$order->add_order_note( $complete_message );

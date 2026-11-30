@@ -178,6 +178,141 @@ class WooSquare_Utils {
 	}
 
 	/**
+	 * Decode a JSON product-sync payload without sanitize_text_field (preserves HTML in descriptions).
+	 *
+	 * @param mixed $raw Raw POST string.
+	 * @return array|null Decoded array or null on failure.
+	 */
+	public static function decode_product_sync_json_array( $raw ) {
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return null;
+		}
+
+		$decoded = json_decode( wp_unslash( $raw ), true );
+		if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+			return null;
+		}
+
+		return $decoded;
+	}
+
+	/**
+	 * Decode a JSON product-sync payload as an object (manual Square-to-Woo updates).
+	 *
+	 * @param mixed $raw Raw POST string.
+	 * @return object|null Decoded object or null on failure.
+	 */
+	public static function decode_product_sync_json_object( $raw ) {
+		if ( ! is_string( $raw ) || '' === $raw ) {
+			return null;
+		}
+
+		$decoded = json_decode( wp_unslash( $raw ), false );
+		if ( JSON_ERROR_NONE !== json_last_error() || ! is_object( $decoded ) ) {
+			return null;
+		}
+
+		return $decoded;
+	}
+
+	/**
+	 * Ensure description on a sync product array matches Square HTML sync settings.
+	 *
+	 * @param array $product Square product payload (passed by reference).
+	 * @return void
+	 */
+	public static function normalize_sync_product_description_array( array &$product ) {
+		if ( ! empty( $product['item_data'] ) && is_array( $product['item_data'] ) ) {
+			$product['description'] = self::resolve_square_item_description_for_woo( $product['item_data'] );
+			return;
+		}
+
+		if ( ! isset( $product['description'] ) || ! is_string( $product['description'] ) ) {
+			return;
+		}
+
+		if ( (string) get_option( 'square_html_sync_des' ) === '1' ) {
+			$product['description'] = wp_kses_post( $product['description'] );
+		}
+	}
+
+	/**
+	 * Ensure description on a sync product object matches Square HTML sync settings.
+	 *
+	 * @param object $product Square product payload.
+	 * @return void
+	 */
+	public static function normalize_sync_product_description_object( $product ) {
+		if ( ! is_object( $product ) ) {
+			return;
+		}
+
+		if ( ! empty( $product->item_data ) ) {
+			$item_data = json_decode( wp_json_encode( $product->item_data ), true );
+			if ( is_array( $item_data ) ) {
+				$product->description = self::resolve_square_item_description_for_woo( $item_data );
+				return;
+			}
+		}
+
+		if ( ! isset( $product->description ) || ! is_string( $product->description ) ) {
+			return;
+		}
+
+		if ( (string) get_option( 'square_html_sync_des' ) === '1' ) {
+			$product->description = wp_kses_post( $product->description );
+		}
+	}
+
+	/**
+	 * Resolve Square catalog item_data description for WooCommerce post_content.
+	 *
+	 * Uses description_html when html sync is enabled; otherwise plaintext fields.
+	 *
+	 * @param array    $item_data Square Catalog ITEM item_data.
+	 * @param bool|null $use_html  Force html/plain; null reads square_html_sync_des option.
+	 * @return string
+	 */
+	public static function resolve_square_item_description_for_woo( $item_data, $use_html = null ) {
+		if ( ! is_array( $item_data ) ) {
+			return '';
+		}
+
+		if ( null === $use_html ) {
+			$use_html = (string) get_option( 'square_html_sync_des' ) === '1';
+		}
+
+		$html      = isset( $item_data['description_html'] ) ? trim( (string) $item_data['description_html'] ) : '';
+		$plaintext = isset( $item_data['description_plaintext'] ) ? trim( (string) $item_data['description_plaintext'] ) : '';
+		$legacy    = isset( $item_data['description'] ) ? trim( (string) $item_data['description'] ) : '';
+
+		if ( $use_html ) {
+			if ( '' !== $html ) {
+				return wp_kses_post( $html );
+			}
+			if ( '' !== $plaintext ) {
+				return wpautop( esc_html( $plaintext ) );
+			}
+			if ( '' !== $legacy ) {
+				return wp_kses_post( $legacy );
+			}
+			return '';
+		}
+
+		if ( '' !== $plaintext ) {
+			return $plaintext;
+		}
+		if ( '' !== $legacy ) {
+			return $legacy;
+		}
+		if ( '' !== $html ) {
+			return wp_strip_all_tags( $html );
+		}
+
+		return '';
+	}
+
+	/**
 	 * Format a Square Item for an update through the WooCommerce (WC) Product API.
 	 *
 	 * This method formats a Square Item for updating a WooCommerce Product via the WC Product API.
@@ -215,8 +350,8 @@ class WooSquare_Utils {
 			'title' => $square_item->name,
 		);
 
-		if ( apply_filters( 'woocommerce_square_sync_from_square_description', false ) ) {
-			$description              = ! empty( $square_item->description ) ? $square_item->description : '';
+		$description = ! empty( $square_item->description ) ? $square_item->description : '';
+		if ( apply_filters( 'woocommerce_square_sync_from_square_description', '' !== $description ) && '' !== $description ) {
 			$formatted['description'] = $description;
 		}
 
