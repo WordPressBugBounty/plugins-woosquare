@@ -433,31 +433,60 @@ class SquareToWooSynchronizer {
 
 		if ( ! empty( $square_product->variations ) ) {
 			if ( count( $square_product->variations ) <= 1 ) {
-				if ( isset( $square_product->variations[0] ) && isset( $square_product->variations[0]->item_variation_data->sku ) && $square_product->variations[0]->item_variation_data->sku ) {
-					$square_product_sku         = $square_product->variations[0]->item_variation_data->sku;
-					$product_id_with_sku_exists = $this->check_if_product_with_sku_exists( $square_product_sku, array( 'product', 'product_variation' ) );
+				$square_product_sku = '';
+				$variation_zero     = isset( $square_product->variations[0] ) ? $square_product->variations[0] : null;
+				if ( is_object( $variation_zero ) ) {
+					if ( isset( $variation_zero->item_variation_data->sku ) && $variation_zero->item_variation_data->sku ) {
+						$square_product_sku = (string) $variation_zero->item_variation_data->sku;
+					} elseif ( ! empty( $variation_zero->sku ) ) {
+						$square_product_sku = (string) $variation_zero->sku;
+					}
+				}
 
-					if ( $product_id_with_sku_exists ) { // SKU already exists in other product.
-						$product   = get_post( $product_id_with_sku_exists[0] );
-						$parent_id = $product->post_parent;
+				if ( $square_product_sku ) {
+					$woo_product_id = 0;
+					if ( is_object( $square_product ) && ! empty( $square_product->id ) ) {
+						$linked_posts = get_posts(
+							array(
+								'post_type'              => 'product',
+								'post_status'            => 'any',
+								'posts_per_page'         => 1,
+								'fields'                 => 'ids',
+								'no_found_rows'          => true,
+								'update_post_meta_cache' => false,
+								'update_post_term_cache' => false,
+								'meta_key'               => 'square_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+								'meta_value'             => $square_product->id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+							)
+						);
+						if ( ! empty( $linked_posts[0] ) ) {
+							$woo_product_id = (int) $linked_posts[0];
+						}
+					}
 
-						$id = $this->insert_simple_product_to_woo( $square_product, $square_inventory, $product_id_with_sku_exists[0] );
-
-						if ( $parent_id ) {
-							if ( ! get_option( 'disable_auto_delete' ) ) {
-									$this->delete_product_from_woo( $product->post_parent );
+					$sku_lookup_post_id = 0;
+					if ( ! $woo_product_id ) {
+						$product_id_with_sku_exists = $this->check_if_product_with_sku_exists( $square_product_sku, array( 'product', 'product_variation' ) );
+						if ( $product_id_with_sku_exists && ! empty( $product_id_with_sku_exists[0] ) ) {
+							$sku_lookup_post_id = (int) $product_id_with_sku_exists[0];
+							$woo_product_id     = $sku_lookup_post_id;
+							$product            = get_post( $sku_lookup_post_id );
+							if ( is_object( $product ) && ! empty( $product->post_parent ) ) {
+								$woo_product_id = (int) $product->post_parent;
 							}
 						}
+					}
+
+					if ( $woo_product_id ) {
+						$id     = $this->insert_simple_product_to_woo( $square_product, $square_inventory, $woo_product_id );
 						$action = Helpers::ACTION_UPDATE;
 					} else {
 						$id     = $this->insert_simple_product_to_woo( $square_product, $square_inventory );
 						$action = Helpers::ACTION_ADD;
 					}
 				} else {
-
 					$id     = false;
 					$action = null;
-
 				}
 			} else {
 				// Variable square product.
@@ -581,6 +610,32 @@ class SquareToWooSynchronizer {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Refresh description on a Square product object from the live catalog API.
+	 *
+	 * Used when manual update POST payloads omit or truncate description HTML.
+	 *
+	 * @param object $square_product Square product payload (must include id).
+	 * @return void
+	 */
+	public function hydrate_square_product_description_from_catalog( $square_product ) {
+		if ( ! is_object( $square_product ) || empty( $square_product->id ) ) {
+			return;
+		}
+
+		$catalog_item = $this->fetch_square_item_with_custom_attributes( $square_product->id );
+		if ( ! is_object( $catalog_item ) || empty( $catalog_item->item_data ) ) {
+			return;
+		}
+
+		$item_data = json_decode( wp_json_encode( $catalog_item->item_data ), true );
+		if ( ! is_array( $item_data ) ) {
+			return;
+		}
+
+		$square_product->description = WooSquare_Utils::resolve_square_item_description_for_woo( $item_data );
 	}
 
 	public function process_square_custom_attributes( $square_product, $_product_id ) {
@@ -2188,9 +2243,16 @@ class SquareToWooSynchronizer {
 
 			$square = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), $woo_square_location_id, WOOSQU_PLUS_APPID );
 
-			$price         = isset( $variation->item_variation_data->price_money->amount ) ? $variation->item_variation_data->price_money->amount : '';
-			$currency_code = ( isset( $variation->item_variation_data->price_money->currency_code ) ) ? $variation->item_variation_data->price_money->currency_code : get_woocommerce_currency();
-			$price         = $square->format_amount( $price, 'sqtowo', $currency_code );
+			$price         = '';
+			$currency_code = get_woocommerce_currency();
+			if ( isset( $variation->item_variation_data->price_money->amount ) ) {
+				$price         = $variation->item_variation_data->price_money->amount;
+				$currency_code = isset( $variation->item_variation_data->price_money->currency_code ) ? $variation->item_variation_data->price_money->currency_code : $currency_code;
+			} elseif ( isset( $variation->price_money->amount ) ) {
+				$price         = $variation->price_money->amount;
+				$currency_code = isset( $variation->price_money->currency_code ) ? $variation->price_money->currency_code : $currency_code;
+			}
+			$price = $square->format_amount( $price, 'sqtowo', $currency_code );
 			update_post_meta( $id, '_visibility', 'visible' );
 			$price = wc_format_decimal( $price, wc_get_price_decimals() );
 			update_post_meta( $id, '_regular_price', $price );
@@ -2209,7 +2271,13 @@ class SquareToWooSynchronizer {
 					update_post_meta( $id, '_sale_price', '' );
 				}
 			}
-			update_post_meta( $id, '_sku', isset( $variation->item_variation_data->sku ) ? $variation->item_variation_data->sku : '' );
+			$variation_sku = '';
+			if ( isset( $variation->item_variation_data->sku ) && $variation->item_variation_data->sku ) {
+				$variation_sku = $variation->item_variation_data->sku;
+			} elseif ( ! empty( $variation->sku ) ) {
+				$variation_sku = $variation->sku;
+			}
+			update_post_meta( $id, '_sku', $variation_sku );
 			update_post_meta( $id, '_global_unique_id', isset( $variation->item_variation_data->upc ) ? $variation->item_variation_data->upc : '' );
 
 			// Process custom attributes from Square
@@ -2651,13 +2719,6 @@ class SquareToWooSynchronizer {
 		add_action( 'before_delete_post', 'woo_square_delete_product' );
 	}
 
-	/**
-	 * Check if a product with given SKU exists (single SKU).
-	 *
-	 * @param string $square_product_sku SKU to check.
-	 * @param string $product_type Product type.
-	 * @return array|false Product ID array or false.
-	 */
 	public function check_if_product_with_sku_exists( $square_product_sku, $product_type = 'product' ) { // phpcs:ignore.
 		global $wpdb;
 		$get_var    = 'get_var';

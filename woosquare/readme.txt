@@ -4,9 +4,9 @@ Contributors: wpexpertsio
 Donate link: https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=pay@objects.ws&item_name=DonationForPlugin
 Tags: square, inventory sync, woocommerce Square, credit card, Square payment gateway 
 Requires at least: 6.7
-Tested up to: 7.1.5
+Tested up to: 7.2
 Requires PHP: 7.4 
-Stable tag: 4.7.7
+Stable tag: 4.7.8
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -381,19 +381,12 @@ The Patchstack team will help verify the report, assign a CVE if applicable, and
 
 == Changelog ==
 
-= 4.7.7 - Nov 30, 2026 =
+= 4.7.8 - Dec 07, 2026 = 
+* Tested for WordPress 7.2 Compatibility
+
+= 4.7.7 - Nov 26, 2026 =
 * Improvement - Improved Square-to-WooCommerce product description synchronization to preserve HTML formatting.
 * Improvement - Optimized product image synchronization to prevent unnecessary repeated uploads and gallery metadata growth.
 * Security - Fixed Cross-Site Request Forgery (CSRF) vulnerabilities in administrative settings by enforcing mandatory nonce validation for settings updates.
 * Security - Fixed saved payment token ownership validation vulnerabilities to prevent customers from using payment methods belonging to other customers.
 * Security - Fixed Square Terminal payment verification to prevent WooCommerce orders from being marked as paid without a successfully verified Square payment.
-
-= 4.7.6 - Sep 24, 2026 =
-* Improvement - Optimized product save and background processing performance to eliminate WooCommerce admin delays.
-* Fixed - Google Pay loading delay on cart and duplicate button display on checkout.
-* Fixed - Apple Pay checkout issue where orders failed to finalize after bank confirmation.
-* Fixed - Cash App Pay payment processing issue on checkout.
-* Fixed - Square Connection Logs failing to record connection events.
-* Fixed - PHP warnings for missing Apple domain association file and Front Load Text Domain notices in debug logs.
-* Fixed - Payment idempotency issue causing 'card nonce already used' (card_token_used) errors.
-* Compatibility - Tested and verified compatibility with WordPress 7.1.

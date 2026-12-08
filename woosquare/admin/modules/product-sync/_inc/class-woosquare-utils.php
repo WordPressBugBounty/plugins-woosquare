@@ -25,6 +25,16 @@ class WooSquare_Utils {
 	const WC_PRODUCT_IMAGE_SQUARE_ID = '_square_item_image_id';
 
 	/**
+	 * Legacy transient (cleared with manual-update catalog). Used only when import_js_item POST is still used.
+	 */
+	const S2W_MANUAL_UPDATE_DESCRIPTIONS_TRANSIENT = 'woosquare_s2w_manual_update_descriptions';
+
+	/**
+	 * Transient key: Square item id => catalog object for manual "Update other products" AJAX.
+	 */
+	const S2W_MANUAL_UPDATE_ITEMS_TRANSIENT = 'woosquare_s2w_manual_update_items_catalog';
+
+	/**
 	 * Convert a WooCommerce (WC) Product or Variation into a Square ItemVariation.
 	 *
 	 * This method takes a WC Product or Variation and formats it as a Square ItemVariation
@@ -242,6 +252,95 @@ class WooSquare_Utils {
 	 * @param object $product Square product payload.
 	 * @return void
 	 */
+	/**
+	 * Legacy: apply a leftover description transient when import_js_item JSON omitted description.
+	 *
+	 * @param object $product Square product payload.
+	 * @return bool True when a snapshot entry was applied.
+	 */
+	public static function apply_square_to_woo_manual_update_description_snapshot( $product ) {
+		if ( ! is_object( $product ) || empty( $product->id ) ) {
+			return false;
+		}
+
+		if ( isset( $product->description ) && '' !== trim( (string) $product->description ) ) {
+			return false;
+		}
+
+		$snapshot = get_transient( self::S2W_MANUAL_UPDATE_DESCRIPTIONS_TRANSIENT );
+		if ( ! is_array( $snapshot ) || ! array_key_exists( $product->id, $snapshot ) ) {
+			return false;
+		}
+
+		$product->description = (string) $snapshot[ $product->id ];
+
+		return true;
+	}
+
+	/**
+	 * Store Square catalog objects for manual S2W batch updates (server-side rehydrate by item id).
+	 *
+	 * @param array $square_items List of Square item objects from update_products response build.
+	 * @return void
+	 */
+	public static function store_square_to_woo_manual_update_items_catalog( $square_items ) {
+		if ( ! is_array( $square_items ) ) {
+			delete_transient( self::S2W_MANUAL_UPDATE_ITEMS_TRANSIENT );
+			return;
+		}
+
+		$catalog = array();
+		foreach ( $square_items as $square_item ) {
+			if ( ! is_object( $square_item ) || empty( $square_item->id ) ) {
+				continue;
+			}
+			$catalog[ $square_item->id ] = $square_item;
+		}
+
+		if ( empty( $catalog ) ) {
+			delete_transient( self::S2W_MANUAL_UPDATE_ITEMS_TRANSIENT );
+			return;
+		}
+
+		set_transient( self::S2W_MANUAL_UPDATE_ITEMS_TRANSIENT, $catalog, 20 * MINUTE_IN_SECONDS );
+	}
+
+	/**
+	 * Load a Square item stored for manual "Update other products".
+	 *
+	 * @param string $square_item_id Square catalog item id.
+	 * @return object|null
+	 */
+	public static function get_square_to_woo_manual_update_item( $square_item_id ) {
+		$square_item_id = (string) $square_item_id;
+		if ( '' === $square_item_id ) {
+			return null;
+		}
+
+		$catalog = get_transient( self::S2W_MANUAL_UPDATE_ITEMS_TRANSIENT );
+		if ( ! is_array( $catalog ) || ! isset( $catalog[ $square_item_id ] ) ) {
+			return null;
+		}
+
+		$item = $catalog[ $square_item_id ];
+		if ( ! is_object( $item ) ) {
+			$decoded = json_decode( wp_json_encode( $item ) );
+			return is_object( $decoded ) ? $decoded : null;
+		}
+
+		return $item;
+	}
+
+	/**
+	 * Clear stored manual-update catalog items.
+	 *
+	 * @return void
+	 */
+	public static function delete_square_to_woo_manual_update_items_catalog() {
+		delete_transient( self::S2W_MANUAL_UPDATE_DESCRIPTIONS_TRANSIENT );
+		delete_transient( self::S2W_MANUAL_UPDATE_ITEMS_TRANSIENT );
+	}
+
 	public static function normalize_sync_product_description_object( $product ) {
 		if ( ! is_object( $product ) ) {
 			return;
@@ -268,8 +367,11 @@ class WooSquare_Utils {
 	 * Resolve Square catalog item_data description for WooCommerce post_content.
 	 *
 	 * Uses description_html when html sync is enabled; otherwise plaintext fields.
+	 * Square Enter is a new paragraph with no preview margin (a tight break). An empty
+	 * paragraph is the spaced break. WooCommerce themes add margin to every paragraph,
+	 * so consecutive Square paragraphs are stored as <br> inside one paragraph.
 	 *
-	 * @param array    $item_data Square Catalog ITEM item_data.
+	 * @param array     $item_data Square Catalog ITEM item_data.
 	 * @param bool|null $use_html  Force html/plain; null reads square_html_sync_des option.
 	 * @return string
 	 */
@@ -288,13 +390,13 @@ class WooSquare_Utils {
 
 		if ( $use_html ) {
 			if ( '' !== $html ) {
-				return wp_kses_post( $html );
+				return self::prepare_square_description_html_for_woo( $html, $item_data );
 			}
 			if ( '' !== $plaintext ) {
 				return wpautop( esc_html( $plaintext ) );
 			}
 			if ( '' !== $legacy ) {
-				return wp_kses_post( $legacy );
+				return self::prepare_square_description_html_for_woo( $legacy, $item_data );
 			}
 			return '';
 		}
@@ -310,6 +412,151 @@ class WooSquare_Utils {
 		}
 
 		return '';
+	}
+
+	/**
+	 * Sanitize Square description HTML and map its line breaks for WooCommerce.
+	 *
+	 * @param string $html      Square description HTML or legacy description.
+	 * @param array  $item_data Square catalog item_data.
+	 * @return string
+	 */
+	private static function prepare_square_description_html_for_woo( $html, $item_data ) {
+		$safe   = wp_kses_post( $html );
+		$mapped = self::map_square_description_breaks_for_woo( $safe );
+
+		/**
+		 * Filters Square description HTML before it is stored as WooCommerce post content.
+		 *
+		 * @param string $mapped    HTML after Square line breaks are mapped to Woo paragraphs and br.
+		 * @param string $safe      Kses-sanitized Square HTML before break mapping.
+		 * @param array  $item_data Square catalog item_data.
+		 */
+		return apply_filters( 'woocommerce_square_description_html_for_woo', $mapped, $safe, $item_data );
+	}
+
+	/**
+	 * Map Square paragraph breaks onto WooCommerce editor breaks.
+	 *
+	 * Consecutive non-empty paragraphs become one paragraph joined by <br>
+	 * (Woo Shift+Enter, the tight break Square's preview shows for Enter).
+	 * An empty paragraph is the spaced break and becomes the boundary between
+	 * Woo paragraphs. The empty paragraph itself is dropped so theme paragraph
+	 * margin is not added twice.
+	 *
+	 * @param string $html Kses-sanitized Square description HTML.
+	 * @return string
+	 */
+	private static function map_square_description_breaks_for_woo( $html ) {
+		$html = trim( (string) $html );
+		if ( '' === $html || false === stripos( $html, '<p' ) ) {
+			return $html;
+		}
+
+		$parts = preg_split( '#(<p\b[^>]*>.*?</p\s*>)#is', $html, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( ! is_array( $parts ) ) {
+			return $html;
+		}
+
+		$blocks = array();
+		$lines  = array();
+		$saw_p  = false;
+
+		foreach ( $parts as $part ) {
+			if ( ! preg_match( '#^<p\b[^>]*>(.*)</p\s*>$#is', $part, $matches ) ) {
+				$raw = trim( $part );
+				if ( '' === $raw ) {
+					continue;
+				}
+				if ( ! empty( $lines ) ) {
+					$blocks[] = array(
+						'type'  => 'lines',
+						'lines' => $lines,
+					);
+					$lines    = array();
+				}
+				$blocks[] = array(
+					'type' => 'raw',
+					'html' => $raw,
+				);
+				continue;
+			}
+
+			$saw_p = true;
+			$inner = self::square_description_paragraph_inner( $matches[1] );
+			if ( self::square_description_paragraph_is_empty( $inner ) ) {
+				if ( ! empty( $lines ) ) {
+					$blocks[] = array(
+						'type'  => 'lines',
+						'lines' => $lines,
+					);
+					$lines    = array();
+				}
+				continue;
+			}
+
+			$lines[] = $inner;
+		}
+
+		if ( ! empty( $lines ) ) {
+			$blocks[] = array(
+				'type'  => 'lines',
+				'lines' => $lines,
+			);
+		}
+
+		if ( ! $saw_p ) {
+			return $html;
+		}
+
+		$out = array();
+		foreach ( $blocks as $block ) {
+			if ( 'raw' === $block['type'] ) {
+				$out[] = $block['html'];
+				continue;
+			}
+
+			$out[] = '<p>' . implode( '<br>', $block['lines'] ) . '</p>';
+		}
+
+		$result = implode( '', $out );
+
+		return '' === $result ? $html : $result;
+	}
+
+	/**
+	 * Remove Square carriage-return markers from inside a paragraph.
+	 *
+	 * @param string $inner Paragraph inner HTML.
+	 * @return string
+	 */
+	private static function square_description_paragraph_inner( $inner ) {
+		$cleaned = preg_replace( '~(?:&#0*13;|&#x0*d;|&#0*10;|&#x0*a;|\r|\n)+~i', '', (string) $inner );
+		if ( null === $cleaned ) {
+			return trim( (string) $inner );
+		}
+
+		return trim( $cleaned );
+	}
+
+	/**
+	 * Whether a Square paragraph is only a blank line.
+	 *
+	 * @param string $inner Paragraph inner HTML.
+	 * @return bool
+	 */
+	private static function square_description_paragraph_is_empty( $inner ) {
+		$inner = trim( (string) $inner );
+		if ( '' === $inner ) {
+			return true;
+		}
+
+		$stripped = preg_replace( '~(?:<br\s*/?\s*>|&nbsp;|&#0*160;|&#x0*a0;|&amp;nbsp;|\s)+~i', '', $inner );
+		if ( null === $stripped ) {
+			return false;
+		}
+
+		return '' === $stripped;
 	}
 
 	/**

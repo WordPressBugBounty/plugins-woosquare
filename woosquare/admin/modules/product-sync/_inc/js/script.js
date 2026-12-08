@@ -395,7 +395,7 @@
 				{
 					type: "POST",
 					url: my_ajax_backend_scripts.ajax_url,
-					data: 'action=update_square_to_woo&import_js_item=' + JSON.stringify( ress[i] ) + '&session_targets=' + JSON.stringify( ress[len] )+'&nonce='+my_ajax_backend_scripts.nonce,
+					data: 'action=update_square_to_woo&square_item_id=' + encodeURIComponent( ress[i].id ) + '&nonce=' + encodeURIComponent( my_ajax_backend_scripts.nonce ),
 				}
 			).always(
 				function (html) {

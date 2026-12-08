@@ -4,7 +4,7 @@
  * Requires Plugins: woocommerce
  * Plugin URI: https://wcshopsync.com/
  * Description: WC Shop Sync purpose is to migrate & synchronize data (sales customers-invoices-products inventory) between Square system point of sale & WooCommerce plug-in.
- * Version: 4.7.7
+ * Version: 4.7.8
  * Author: Wpexpertsio
  * Author URI: https://wpexperts.io/
  * License: GPLv2 or later

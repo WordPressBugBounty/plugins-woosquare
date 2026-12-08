@@ -1957,7 +1957,19 @@ class WooToSquareSynchronizer {
 						}
 					}
 					if ( ! in_array( 'description', $woosquare_pro_edit_fields, true ) ) {
-						$data['description'] = $product_square_id->description;
+						$square_description = '';
+						if ( isset( $product_square_id->description ) ) {
+							$square_description = (string) $product_square_id->description;
+						} elseif ( isset( $product_square_id->item_data ) && is_object( $product_square_id->item_data ) ) {
+							if ( isset( $product_square_id->item_data->description_plaintext ) ) {
+								$square_description = (string) $product_square_id->item_data->description_plaintext;
+							} elseif ( isset( $product_square_id->item_data->description ) ) {
+								$square_description = (string) $product_square_id->item_data->description;
+							} elseif ( isset( $product_square_id->item_data->description_html ) ) {
+								$square_description = wp_strip_all_tags( (string) $product_square_id->item_data->description_html );
+							}
+						}
+						$data['description'] = $square_description;
 					}
 					if ( ! in_array( 'price', $woosquare_pro_edit_fields, true ) ) {
 
