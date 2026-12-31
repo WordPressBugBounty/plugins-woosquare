@@ -216,7 +216,7 @@ class WooSquare_Product_Save_Queue {
 
 		$result = $square_synchronizer->add_product( $post, $product_square_id );
 
-		if ( class_exists( 'WooSquare_Sync_Logs' ) && is_array( $result ) && isset( $result['pro_status'] ) ) {
+		if ( class_exists( 'WooSquare_Sync_Logs' ) && WooSquare_Sync_Logs::should_store_detail_data() && is_array( $result ) && isset( $result['pro_status'] ) ) {
 			$woo_product_sync_log_transient                                      = array();
 			$woo_product_sync_log_transient[ $post_id ][ $result['pro_status'] ] = $result;
 			$woosquare_sync_log = new WooSquare_Sync_Logs();

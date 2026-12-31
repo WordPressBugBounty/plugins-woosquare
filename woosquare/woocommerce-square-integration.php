@@ -4,7 +4,7 @@
  * Requires Plugins: woocommerce
  * Plugin URI: https://wcshopsync.com/
  * Description: WC Shop Sync purpose is to migrate & synchronize data (sales customers-invoices-products inventory) between Square system point of sale & WooCommerce plug-in.
- * Version: 4.7.8
+ * Version: 4.8.0
  * Author: Wpexpertsio
  * Author URI: https://wpexperts.io/
  * License: GPLv2 or later
@@ -186,8 +186,35 @@ function run_woosquare_plus() {
 	if ( ! class_exists( 'WooCommerce' ) ) {
 		return;
 	}
-	$plugin = new Woosquare_Plus();
+	$plugin                    = new Woosquare_Plus();
+	$GLOBALS['woosquare_plus'] = $plugin;
 	$plugin->run();
+}
+
+/**
+ * Main plugin instance from plugins_loaded bootstrap.
+ *
+ * @return Woosquare_Plus|null
+ */
+function woosquare_plus_plugin_instance() {
+	return ( isset( $GLOBALS['woosquare_plus'] ) && $GLOBALS['woosquare_plus'] instanceof Woosquare_Plus )
+		? $GLOBALS['woosquare_plus']
+		: null;
+}
+
+/**
+ * Admin module top tabs markup without constructing a second Woosquare_Plus.
+ *
+ * @return string
+ */
+function woosquare_plus_get_toptabs_html() {
+	$plugin = woosquare_plus_plugin_instance();
+	if ( $plugin ) {
+		return $plugin->wooplus_get_toptabs();
+	}
+
+	$fallback = new Woosquare_Plus();
+	return $fallback->wooplus_get_toptabs();
 }
 
 add_action( 'plugins_loaded', 'run_woosquare_plus', 20 );

@@ -28,6 +28,11 @@
 class Woosquare_Plus {
 
 	/**
+	 * Modifier custom table schema version (stored in woosquare_modifier_db_schema).
+	 */
+	const MODIFIER_DB_SCHEMA_VERSION = 2;
+
+	/**
 	 * The loader that's responsible for maintaining and registering all hooks that power
 	 * the plugin.
 	 *
@@ -109,6 +114,7 @@ class Woosquare_Plus {
 		 * The class responsible for defining all actions that occur in the admin area.
 		 */
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woosquare-plus-admin.php';
+		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/dashboard/dashboard.php';
 
 		/**
 		 * The class responsible for defining all actions that occur in the admin area.
@@ -136,11 +142,15 @@ class Woosquare_Plus {
 		require_once plugin_dir_path( __DIR__ ) . 'admin/modules/product-sync/_inc/class-woosquare-sync-logger.php';
 		$activate_modules_woosquare_plus = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), true );
 		if ( ! empty( $activate_modules_woosquare_plus['woosquare_payment']['module_activate'] ) ) {
-			if ( ! defined( 'WOOSQUARE_PLUGIN_URL_PAYMENT' ) ) {
-				define( 'WOOSQUARE_PLUGIN_URL_PAYMENT', untrailingslashit( plugins_url( 'admin/modules/square-payments', __DIR__ ) ) );
+			$payment_logger    = plugin_dir_path( __DIR__ ) . 'admin/modules/square-payments/class-woosquare-payment-logger.php';
+			$payment_bootstrap = plugin_dir_path( __DIR__ ) . 'admin/modules/square-payments/class-woosquare-payments.php';
+			if ( file_exists( $payment_logger ) && file_exists( $payment_bootstrap ) ) {
+				if ( ! defined( 'WOOSQUARE_PLUGIN_URL_PAYMENT' ) ) {
+					define( 'WOOSQUARE_PLUGIN_URL_PAYMENT', untrailingslashit( plugins_url( 'admin/modules/square-payments', __DIR__ ) ) );
+				}
+				require_once $payment_logger;
+				require_once $payment_bootstrap;
 			}
-			require_once plugin_dir_path( __DIR__ ) . 'admin/modules/square-payments/class-woosquare-payment-logger.php';
-			require_once plugin_dir_path( __DIR__ ) . 'admin/modules/square-payments/class-woosquare-payments.php';
 		}
 
 		if ( ! empty( $activate_modules_woosquare_plus['customer_sync']['module_activate'] ) ) {
@@ -149,11 +159,14 @@ class Woosquare_Plus {
 				require_once $customer_sync_bootstrap;
 			}
 		}
-		if ( ! empty( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) ) {
-			if ( ! defined( 'WOOSQUARE_PLUGIN_URL_LOG' ) ) {
-				define( 'WOOSQUARE_PLUGIN_URL_LOG', untrailingslashit( plugins_url( 'admin/modules/square-sync-logs', __DIR__ ) ) );
+		if ( ! empty( $activate_modules_woosquare_plus['items_sync']['module_activate'] ) || ! empty( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) ) {
+			$sync_logs_bootstrap = plugin_dir_path( __DIR__ ) . 'admin/modules/square-sync-logs/class-woosquare-sync-logs.php';
+			if ( file_exists( $sync_logs_bootstrap ) ) {
+				if ( ! defined( 'WOOSQUARE_PLUGIN_URL_LOG' ) ) {
+					define( 'WOOSQUARE_PLUGIN_URL_LOG', untrailingslashit( plugins_url( 'admin/modules/square-sync-logs', __DIR__ ) ) );
+				}
+				require_once $sync_logs_bootstrap;
 			}
-			require_once plugin_dir_path( __DIR__ ) . 'admin/modules/square-sync-logs/class-woosquare-sync-logs.php';
 		}
 
 		/**
@@ -181,6 +194,66 @@ class Woosquare_Plus {
 	}
 
 	/**
+	 * Create or upgrade woosquare_modifier table once per site (option-gated).
+	 *
+	 * @return void
+	 */
+	public static function maybe_install_modifier_database_schema() {
+		static $ran_this_request = false;
+		if ( $ran_this_request ) {
+			return;
+		}
+
+		$schema_option = 'woosquare_modifier_db_schema';
+		if ( (int) get_option( $schema_option, 0 ) >= self::MODIFIER_DB_SCHEMA_VERSION ) {
+			$ran_this_request = true;
+			return;
+		}
+
+		global $wpdb;
+
+		$db_table_name   = $wpdb->prefix . 'woosquare_modifier';
+		$charset_collate = $wpdb->get_charset_collate();
+
+		$table_exists = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $db_table_name ) ) === $db_table_name );
+		if ( ! $table_exists ) {
+			$sql = "CREATE TABLE $db_table_name (
+                    modifier_id BIGINT UNSIGNED NOT NULL auto_increment,
+                    modifier_set_name varchar(200) NOT NULL,
+                    modifier_slug varchar(200) NOT NULL,
+                    modifier_option varchar(200) NOT NULL,
+                    modifier_is_required_public int(1) NOT NULL DEFAULT 1,
+                    modifier_public int(1) NOT NULL DEFAULT 1,
+                    modifier_set_unique_id varchar(200),
+                    modifier_version varchar(200),
+                    PRIMARY KEY  (modifier_id),
+                    KEY modifier_set_name (modifier_set_name(20))
+                    ) $charset_collate;";
+
+			require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			dbDelta( $sql );
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name uses $wpdb->prefix and a fixed suffix.
+		$column_exists = $wpdb->get_var( "SHOW COLUMNS FROM `{$db_table_name}` LIKE 'modifier_is_required_public'" );
+		if ( empty( $column_exists ) ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name uses $wpdb->prefix and a fixed suffix.
+			$wpdb->query( "ALTER TABLE `{$db_table_name}` ADD modifier_is_required_public int(1) NOT NULL DEFAULT 1" );
+		}
+
+		$table_exists = ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $db_table_name ) ) === $db_table_name );
+		if ( $table_exists ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name uses $wpdb->prefix and a fixed suffix.
+			$column_exists = $wpdb->get_var( "SHOW COLUMNS FROM `{$db_table_name}` LIKE 'modifier_is_required_public'" );
+			if ( ! empty( $column_exists ) ) {
+				update_option( $schema_option, self::MODIFIER_DB_SCHEMA_VERSION, false );
+			}
+		}
+
+		$ran_this_request = true;
+	}
+
+	/**
 	 * Register all of the hooks related to the admin area functionality
 	 * of the plugin.
 	 *
@@ -189,59 +262,61 @@ class Woosquare_Plus {
 	private function define_admin_hooks() {
 
 		$plugin_admin = new Woosquare_Plus_Admin( $this->get_plugin_name(), $this->get_version() );
-		$data         = isset( $_SERVER['QUERY_STRING'] ) ? sanitize_text_field( wp_unslash( $_SERVER['QUERY_STRING'] ) ) : '';
-		parse_str( $data, $query_params );
-		if ( isset( $query_params['page'] ) ) {
-			$page = isset( $query_params['page'] ) ? sanitize_text_field( wp_unslash( $query_params['page'] ) ) : '';
-		}
-		if ( ! empty( $page ) ) {
-			$explode = explode( '-', $page );
-			if ( 'woosquare' === $explode[0] || 'square' === $explode[0] ) {
 
-				$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'enqueue_styles' );
-				$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'enqueue_scripts' );
-			}
-		}
+		$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'enqueue_styles_on_admin_screen' );
+		$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'enqueue_scripts_on_admin_screen' );
+
 		$activate_modules_woosquare_plus = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), true );
 
 		$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'check_square_scope' );
 
 		if ( ! empty( $activate_modules_woosquare_plus['woosquare_loyalty']['module_activate'] ) && ! isset( $_GET['wfacp_id'] ) ) { // phpcs:ignore
-			// Product sync module is disabled.
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/woosquare-loyalty/wcs-loyalty.php';
-			if ( ! empty( $_GET['page'] ) && ( 'square-loyalty' === $_GET['page'] ) ) {  // phpcs:ignore
-				add_action( 'admin_enqueue_scripts', 'enqueue_loyalty_points_script' );
+			$loyalty_bootstrap = plugin_dir_path( __FILE__ ) . '../admin/modules/woosquare-loyalty/wcs-loyalty.php';
+			if ( file_exists( $loyalty_bootstrap ) ) {
+				require_once $loyalty_bootstrap;
+				add_action(
+					'admin_enqueue_scripts',
+					static function ( $hook_suffix ) {
+						// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+						$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
+						if ( 'square-loyalty' !== $page ) {
+							return;
+						}
+						if ( ! Woosquare_Plus_Admin::should_enqueue_plus_admin_assets( $hook_suffix ) ) {
+							return;
+						}
+						enqueue_loyalty_points_script();
+					}
+				);
+				add_action( 'wp_ajax_woosquare_fetch_loyalty_programs', 'woosquare_fetch_loyalty_programs' );
+				add_action( 'wp_ajax_nopriv_woosquare_fetch_loyalty_programs', 'woosquare_fetch_loyalty_programs' );
+
+				add_action( 'woocommerce_order_status_changed', 'create_loyalty_account', 99, 4 );
+
+				add_filter( 'woocommerce_account_menu_items', 'add_loyalty_program_to_account_menu' );
+				add_filter( 'document_title_parts', 'custom_account_document_title' );
+				add_action( 'init', 'loyalty_program_add_endpoint' );
+				add_action( 'woocommerce_account_loyalty-program_endpoint', 'loyalty_program_endpoint_content' );
+
+				// Flush rewrite rules on plugin activation.
+				register_activation_hook( __FILE__, 'flush_rewrite_rules' );
+				add_action( 'init', 'maybe_flush_rewrite_rules' );
+
+				add_action( 'wp_enqueue_scripts', 'enqueue_loyalty_points_script' );
+
+				add_action( 'woocommerce_cart_calculate_fees', 'apply_loyalty_discount_on_cart' );
+
+				add_action( 'wp_ajax_apply_loyalty_ajax', 'apply_loyalty_discount_ajax' );
+				add_action( 'wp_ajax_nopriv_apply_loyalty_ajax', 'apply_loyalty_discount_ajax' );
+
+				add_action( 'wp_ajax_remove_loyalty_discount', 'remove_loyalty_discount' );
+				add_action( 'wp_ajax_nopriv_remove_loyalty_discount', 'remove_loyalty_discount' );
 			}
-			add_action( 'wp_ajax_woosquare_fetch_loyalty_programs', 'woosquare_fetch_loyalty_programs' );
-			add_action( 'wp_ajax_nopriv_woosquare_fetch_loyalty_programs', 'woosquare_fetch_loyalty_programs' );
-
-			add_action( 'woocommerce_order_status_changed', 'create_loyalty_account', 99, 4 );
-
-			add_filter( 'woocommerce_account_menu_items', 'add_loyalty_program_to_account_menu' );
-			add_filter( 'document_title_parts', 'custom_account_document_title' );
-			add_action( 'init', 'loyalty_program_add_endpoint' );
-			add_action( 'woocommerce_account_loyalty-program_endpoint', 'loyalty_program_endpoint_content' );
-
-			// Flush rewrite rules on plugin activation.
-			register_activation_hook( __FILE__, 'flush_rewrite_rules' );
-			add_action( 'init', 'maybe_flush_rewrite_rules' );
-
-			add_action( 'wp_enqueue_scripts', 'enqueue_loyalty_points_script' );
-
-			add_action( 'woocommerce_cart_calculate_fees', 'apply_loyalty_discount_on_cart' );
-
-			add_action( 'wp_ajax_apply_loyalty_ajax', 'apply_loyalty_discount_ajax' );
-			add_action( 'wp_ajax_nopriv_apply_loyalty_ajax', 'apply_loyalty_discount_ajax' );
-
-			add_action( 'wp_ajax_remove_loyalty_discount', 'remove_loyalty_discount' );
-			add_action( 'wp_ajax_nopriv_remove_loyalty_discount', 'remove_loyalty_discount' );
-
 		}
 
+		$this->loader->add_action( 'admin_enqueue_scripts', $plugin_admin, 'enqueue_sora_font', 5 );
 		$this->loader->add_action( 'admin_menu', $plugin_admin, 'woosquare_plus_menus' );
 		$this->loader->add_action( 'wp_ajax_en_plugin', $plugin_admin, 'en_plugin_act' );
-		$this->loader->add_action( 'wp_ajax_nopriv_en_plugin', $plugin_admin, 'en_plugin_act' );
-		$this->loader->add_action( 'wp_ajax_nopriv_en_plugin', $plugin_admin, 'en_plugin_act' );
 
 		if ( ! get_option( 'woosquare_plus_reauth_notification' . get_transient( 'is_sandbox' ) ) && get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ) ) {
 			$msg = wp_json_encode(
@@ -263,34 +338,41 @@ class Woosquare_Plus {
 		// square sync module.
 
 		if ( ! empty( $activate_modules_woosquare_plus['items_sync']['module_activate'] ) || ! empty( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) ) {
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/product-sync/product-sync.php';
-			// register ajax actions.
-			// woo->square.
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/product-sync/_inc/admin/ajax.php';
-			add_action( 'wp_ajax_get_non_sync_woo_data', 'woo_square_plugin_get_non_sync_woo_data' );
-			add_action( 'wp_ajax_start_manual_woo_to_square_sync', 'woo_square_plugin_start_manual_woo_to_square_sync' );
-			add_action( 'wp_ajax_listsaved', 'woo_square_listsaved' );
-			add_action( 'wp_ajax_sync_woo_category_to_square', 'woo_square_plugin_sync_woo_category_to_square' );
-			add_action( 'wp_ajax_sync_woo_product_to_square', 'woo_square_plugin_sync_woo_product_to_square' );
-			add_action( 'wp_ajax_terminate_manual_woo_sync', 'woo_square_plugin_terminate_manual_woo_sync' );
-			add_action( 'wp_ajax_get_data_by_category', 'woo_square_get_data_by_category' );
+			$product_sync_file = plugin_dir_path( __FILE__ ) . '../admin/modules/product-sync/product-sync.php';
+			$product_sync_ajax = plugin_dir_path( __FILE__ ) . '../admin/modules/product-sync/_inc/admin/ajax.php';
+			if ( file_exists( $product_sync_file ) && file_exists( $product_sync_ajax ) ) {
+				require_once $product_sync_file;
+				// register ajax actions.
+				// woo->square.
+				require_once $product_sync_ajax;
+				add_action( 'wp_ajax_get_non_sync_woo_data', 'woo_square_plugin_get_non_sync_woo_data' );
+				add_action( 'wp_ajax_start_manual_woo_to_square_sync', 'woo_square_plugin_start_manual_woo_to_square_sync' );
+				add_action( 'wp_ajax_listsaved', 'woo_square_listsaved' );
+				add_action( 'wp_ajax_sync_woo_category_to_square', 'woo_square_plugin_sync_woo_category_to_square' );
+				add_action( 'wp_ajax_sync_woo_product_to_square', 'woo_square_plugin_sync_woo_product_to_square' );
+				add_action( 'wp_ajax_terminate_manual_woo_sync', 'woo_square_plugin_terminate_manual_woo_sync' );
+				add_action( 'wp_ajax_get_data_by_category', 'woo_square_get_data_by_category' );
 
-			// square->woo.
-			add_action( 'wp_ajax_get_non_sync_square_data', 'woo_square_plugin_get_non_sync_square_data' );
-			add_action( 'wp_ajax_start_manual_square_to_woo_sync', 'woo_square_plugin_start_manual_square_to_woo_sync' );
-			add_action( 'wp_ajax_sync_square_category_to_woo', 'woo_square_plugin_sync_square_category_to_woo' );
-			add_action( 'wp_ajax_sync_square_product_to_woo', 'woo_square_plugin_sync_square_product_to_woo' );
-			add_action( 'wp_ajax_update_square_to_woo', 'update_square_to_woo_action' );
-			add_action( 'wp_ajax_terminate_manual_square_sync', 'woo_square_plugin_terminate_manual_square_sync' );
-			add_action( 'wp_ajax_delete_manual_woo_sync_transients', 'delete_manual_woo_sync_transients' );
-			add_action( 'wp_ajax_delete_manual_square_sync_transients', 'delete_manual_square_sync_transients' );
-			add_action( 'auto_sync_cron_job_hook', 'auto_sync_cron_job' );
-			add_action( 'wp_ajax_nopriv_square_sync_remote', 'handle_square_sync' );
-			add_action( 'wp_ajax_square_sync_remote', 'handle_square_sync' );
-			$this->loader->add_action( 'admin_init', $plugin_admin, 'wcsyn_create_integration_db' );
+				// square->woo.
+				add_action( 'wp_ajax_get_non_sync_square_data', 'woo_square_plugin_get_non_sync_square_data' );
+				add_action( 'wp_ajax_start_manual_square_to_woo_sync', 'woo_square_plugin_start_manual_square_to_woo_sync' );
+				add_action( 'wp_ajax_sync_square_category_to_woo', 'woo_square_plugin_sync_square_category_to_woo' );
+				add_action( 'wp_ajax_sync_square_product_to_woo', 'woo_square_plugin_sync_square_product_to_woo' );
+				add_action( 'wp_ajax_update_square_to_woo', 'update_square_to_woo_action' );
+				add_action( 'wp_ajax_terminate_manual_square_sync', 'woo_square_plugin_terminate_manual_square_sync' );
+				add_action( 'wp_ajax_delete_manual_woo_sync_transients', 'delete_manual_woo_sync_transients' );
+				add_action( 'wp_ajax_delete_manual_square_sync_transients', 'delete_manual_square_sync_transients' );
+				add_action( 'auto_sync_cron_job_hook', 'auto_sync_cron_job' );
+				add_action( 'wp_ajax_nopriv_square_sync_remote', 'handle_square_sync' );
+				add_action( 'wp_ajax_square_sync_remote', 'handle_square_sync' );
+				$this->loader->add_action( 'admin_init', $plugin_admin, 'wcsyn_create_integration_db' );
+			}
 		}
 
-		if ( isset( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) && true === $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) {
+		if (
+			! empty( $activate_modules_woosquare_plus['items_sync']['module_activate'] )
+			|| ( isset( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) && true === $activate_modules_woosquare_plus['items_sync_log']['module_activate'] )
+		) {
 			$this->loader->add_action( 'admin_init', $plugin_admin, 'wcsyn_create_logs_db' );
 		}
 
@@ -308,64 +390,39 @@ class Woosquare_Plus {
 			if ( file_exists( $customer_sync_admin ) ) {
 				require_once $customer_sync_admin;
 			}
-			if ( ! empty( $activate_modules_woosquare_plus['customer_sync']['module_activate'] ) ) {
-				$plugin_admin = new Customer_Sync_Integration_Admin( $this->get_plugin_name(), $this->get_version() );
+			if ( ! empty( $activate_modules_woosquare_plus['customer_sync']['module_activate'] ) && class_exists( 'Customer_Sync_Integration_Admin' ) ) {
+				$customer_sync_admin = new Customer_Sync_Integration_Admin( $this->get_plugin_name(), $this->get_version() );
 				if ( get_option( 'woo_square_customer_merging_option' ) === '1' ) {
 					// Woo commerce customer Override square customer.
-					$this->loader->add_action( 'auto_sync_customer_cron_job_hook', $plugin_admin, 'sync_all_customer_to_square' );
+					$this->loader->add_action( 'auto_sync_customer_cron_job_hook', $customer_sync_admin, 'sync_all_customer_to_square' );
 				} elseif ( get_option( 'woo_square_customer_merging_option' ) === '2' ) {
 					// Square customer Override Woo commerce customer.
-					$this->loader->add_action( 'auto_sync_customer_cron_job_hook', $plugin_admin, 'sync_customer_data_from_square' );
+					$this->loader->add_action( 'auto_sync_customer_cron_job_hook', $customer_sync_admin, 'sync_customer_data_from_square' );
 				}
 			}
 		}
 
 		if ( ! empty( $activate_modules_woosquare_plus['sales_sync']['module_activate'] ) ) {
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/order-sync/order-sync.php';
-			add_action( 'woocommerce_api_square_order_sync', 'square_order_sync_handler' );
+			$order_sync_bootstrap = plugin_dir_path( __FILE__ ) . '../admin/modules/order-sync/order-sync.php';
+			if ( file_exists( $order_sync_bootstrap ) ) {
+				require_once $order_sync_bootstrap;
+				add_action( 'woocommerce_api_square_order_sync', 'square_order_sync_handler' );
+			}
 		}
 
 		if ( ! empty( $activate_modules_woosquare_plus['woosquare_transaction_addon']['module_activate'] ) ) {
-			require_once plugin_dir_path( __FILE__ ) . '../admin/modules/transaction-notes/transaction-notes.php';
-			add_filter( 'woosquare_payment_order_note', 'woosquare_transaction_note_modified', 10, 2 );
+			$transaction_notes_bootstrap = plugin_dir_path( __FILE__ ) . '../admin/modules/transaction-notes/transaction-notes.php';
+			if ( file_exists( $transaction_notes_bootstrap ) ) {
+				require_once $transaction_notes_bootstrap;
+				add_filter( 'woosquare_payment_order_note', 'woosquare_transaction_note_modified', 10, 2 );
+			}
 		}
 
 		if ( ! empty( $activate_modules_woosquare_plus['woosquare_modifiers']['module_activate'] ) && ! isset( $_GET['wfacp_id'] ) ) { // phpcs:ignore
 			$path = plugin_dir_path( __FILE__ ) . '../admin/modules/woosquare-modifier/class-woosquare-modifier-admin.php';
 			if ( file_exists( $path ) ) {
 				require_once $path;
-				global $wpdb;
-
-				$db_table_name   = $wpdb->prefix . 'woosquare_modifier';  // table name.
-				$charset_collate = $wpdb->get_charset_collate();
-				$get_var         = 'get_var';
-				// Check to see if the table exists already, if not, then create it.
-				if ( $wpdb->$get_var( "show tables like '$db_table_name'" ) !== $db_table_name ) {
-					$sql = "CREATE TABLE $db_table_name (
-                    modifier_id BIGINT UNSIGNED NOT NULL auto_increment,
-                    modifier_set_name varchar(200) NOT NULL,
-                    modifier_slug varchar(200) NOT NULL,
-                    modifier_option varchar(200) NOT NULL,
-                    modifier_is_required_public int(1) NOT NULL DEFAULT 1,
-                    modifier_public int(1) NOT NULL DEFAULT 1,
-                    modifier_set_unique_id varchar(200),
-                    modifier_version varchar(200),
-                    PRIMARY KEY  (modifier_id),
-                    KEY modifier_set_name (modifier_set_name(20))
-                    ) $charset_collate;";
-
-					require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-					dbDelta( $sql );
-
-				}
-				$get_results = 'get_results';
-				$query       = 'query';
-				$row         = $wpdb->$get_results( "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE table_name = '$db_table_name' AND column_name = 'modifier_is_required_public'" );
-				if ( empty( $row ) ) {
-					$wpdb->$query( "ALTER TABLE $db_table_name ADD modifier_is_required_public int(1) NOT NULL DEFAULT 1" );
-				}
-					$db_table_product_set_required = $wpdb->prefix . 'woosquare_modifier_required';  // table name.
-					$charset_collate               = $wpdb->get_charset_collate();
+				self::maybe_install_modifier_database_schema();
 			}
 		}
 

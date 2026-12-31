@@ -57,6 +57,278 @@ class Woosquare_Plus_Admin {
 	}
 
 	/**
+	 * Core admin.php page slugs (always registered for this plugin).
+	 *
+	 * @return string[]
+	 */
+	public static function get_core_admin_page_slugs() {
+		return array(
+			'square-settings',
+			'wc-shop-sync-dashboard',
+			'wc-shop-sync-setup-wizard',
+			'square-documentation',
+			'woosquare-plus-module',
+			'square-order-sync-logs',
+		);
+	}
+
+	/**
+	 * Collect menu slugs from stored module options (production + sandbox).
+	 *
+	 * @return string[]
+	 */
+	public static function get_module_admin_page_slugs_from_options() {
+		$slugs    = array();
+		$suffixes = array( '' );
+		$sandbox  = get_transient( 'is_sandbox' );
+		if ( is_string( $sandbox ) && '' !== $sandbox ) {
+			$suffixes[] = $sandbox;
+		}
+		foreach ( $suffixes as $suffix ) {
+			$modules = get_option( 'activate_modules_woosquare_plus' . $suffix, array() );
+			if ( ! is_array( $modules ) ) {
+				continue;
+			}
+			foreach ( $modules as $module ) {
+				if ( empty( $module['module_menu_details']['menu_slug'] ) ) {
+					continue;
+				}
+				$slugs[] = sanitize_key( $module['module_menu_details']['menu_slug'] );
+			}
+		}
+		return array_values( array_unique( $slugs ) );
+	}
+
+	/**
+	 * All plugin admin page slugs that may load shared admin assets.
+	 *
+	 * @return string[]
+	 */
+	public static function get_allowed_admin_page_slugs() {
+		$slugs = array_merge(
+			self::get_core_admin_page_slugs(),
+			self::get_module_admin_page_slugs_from_options()
+		);
+
+		return array_values( array_unique( $slugs ) );
+	}
+
+	/**
+	 * Whether admin assets (and AJAX nonces) should load on the current admin screen.
+	 *
+	 * Blocks forged ?page=square-* on edit.php and other non-plugin screens.
+	 *
+	 * @param string $hook_suffix Hook from admin_enqueue_scripts.
+	 * @return bool
+	 */
+	public static function should_enqueue_plus_admin_assets( $hook_suffix = '' ) {
+		return self::is_plugin_admin_screen_for_slugs( $hook_suffix, self::get_allowed_admin_page_slugs() );
+	}
+
+	/**
+	 * Whether the current admin screen matches specific plugin page slugs (flexible hook suffix).
+	 *
+	 * Rejects forged ?page= plugin slugs on non-menu bases (e.g. edit.php). Used by shared admin
+	 * assets and dashboard/setup-wizard enqueues so hook detection stays consistent.
+	 *
+	 * @param string   $hook_suffix Hook from admin_enqueue_scripts.
+	 * @param string[] $slugs       Page slugs to match (sanitize_key slugs).
+	 * @return bool
+	 */
+	public static function is_plugin_admin_screen_for_slugs( $hook_suffix, array $slugs ) {
+		if ( ! is_admin() || empty( $slugs ) ) {
+			return false;
+		}
+
+		if ( self::is_forged_plugin_admin_page_query() ) {
+			return false;
+		}
+
+		$slugs = array_values( array_unique( array_map( 'sanitize_key', $slugs ) ) );
+
+		if ( $hook_suffix && self::admin_hook_matches_plugin_slugs( $hook_suffix, $slugs ) ) {
+			return true;
+		}
+
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( $screen instanceof WP_Screen && self::admin_hook_matches_plugin_slugs( $screen->id, $slugs ) ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Block Contributor PoC: edit.php?page=square-settings never registers a plugin screen hook.
+	 *
+	 * @return bool
+	 */
+	private static function is_forged_plugin_admin_page_query() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( empty( $_GET['page'] ) || ! is_string( $_GET['page'] ) ) {
+			return false;
+		}
+
+		$page = sanitize_key( wp_unslash( $_GET['page'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ! in_array( $page, self::get_allowed_admin_page_slugs(), true ) ) {
+			return false;
+		}
+
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! $screen instanceof WP_Screen ) {
+			return false;
+		}
+
+		$non_menu_bases = array( 'edit', 'post', 'upload', 'edit-tags', 'term', 'users', 'plugins' );
+		if ( in_array( $screen->base, $non_menu_bases, true ) ) {
+			return true;
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a hook suffix or screen id is a registered plugin admin menu screen.
+	 *
+	 * Matches toplevel, hidden admin pages, and any parent menu (square-settings, woosquare-plus, etc.).
+	 *
+	 * @param string   $hook_or_screen Admin hook suffix or screen id.
+	 * @param string[] $slugs          Allowed page slugs.
+	 * @return bool
+	 */
+	private static function admin_hook_matches_plugin_slugs( $hook_or_screen, array $slugs ) {
+		foreach ( $slugs as $slug ) {
+			if ( 'toplevel_page_' . $slug === $hook_or_screen || 'admin_page_' . $slug === $hook_or_screen ) {
+				return true;
+			}
+			$page_suffix = '_page_' . $slug;
+			$suffix_len  = strlen( $page_suffix );
+			if ( strlen( $hook_or_screen ) > $suffix_len && substr( $hook_or_screen, -$suffix_len ) === $page_suffix ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether the current wp-admin screen belongs to this plugin.
+	 *
+	 * @param string $hook_suffix Optional hook suffix.
+	 * @return bool
+	 */
+	public static function is_plugin_admin_page( $hook_suffix = '' ) {
+		return self::should_enqueue_plus_admin_assets( $hook_suffix );
+	}
+
+	/**
+	 * Absolute path to a module bootstrap file, if the module loads a physical file.
+	 *
+	 * @param string $module_id Module key from activate_modules_woosquare_plus.
+	 * @return string|null Null when no bootstrap file is tied to this key.
+	 */
+	public static function get_module_bootstrap_path( $module_id ) {
+		$relative = array(
+			'items_sync'                  => 'modules/product-sync/product-sync.php',
+			'items_sync_log'              => 'modules/square-sync-logs/class-woosquare-sync-logs.php',
+			'woosquare_payment'           => 'modules/square-payments/class-woosquare-payments.php',
+			'sales_sync'                  => 'modules/order-sync/order-sync.php',
+			'customer_sync'               => 'modules/square-customers/customersync-integration.php',
+			'woosquare_card_on_file'      => 'modules/square-customers/customersync-integration.php',
+			'woosquare_transaction_addon' => 'modules/transaction-notes/transaction-notes.php',
+			'woosquare_loyalty'           => 'modules/woosquare-loyalty/wcs-loyalty.php',
+			'woosquare_modifiers'         => 'modules/woosquare-modifier/class-woosquare-modifier-admin.php',
+			'square_connection'           => 'modules/square-connection/square-connection.php',
+		);
+
+		if ( empty( $relative[ $module_id ] ) ) {
+			return null;
+		}
+
+		return plugin_dir_path( __FILE__ ) . $relative[ $module_id ];
+	}
+
+	/**
+	 * Whether a module may be turned on via en_plugin without causing a missing-file fatal.
+	 *
+	 * @param string $module_id       Module key.
+	 * @param array  $plugin_modules  Module option array.
+	 * @return bool
+	 */
+	public static function can_activate_module_via_ajax( $module_id, $plugin_modules ) {
+		if ( ! array_key_exists( $module_id, $plugin_modules ) || ! is_array( $plugin_modules[ $module_id ] ) ) {
+			return false;
+		}
+
+		if ( ! empty( $plugin_modules[ $module_id ]['is_premium'] ) ) {
+			return false;
+		}
+
+		$bootstrap = self::get_module_bootstrap_path( $module_id );
+		if ( null === $bootstrap ) {
+			return true;
+		}
+
+		return file_exists( $bootstrap );
+	}
+
+	/**
+	 * Enqueue Sora font on plugin admin pages only.
+	 *
+	 * @return void
+	 */
+	public static function enqueue_sora_font_assets( $hook_suffix = '' ) {
+		if ( ! self::should_enqueue_plus_admin_assets( $hook_suffix ) ) {
+			return;
+		}
+
+		wp_enqueue_style(
+			'woosquare-sora-font',
+			'https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap',
+			array(),
+			null // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- External font stylesheet.
+		);
+	}
+
+	/**
+	 * Hook callback for admin_enqueue_scripts.
+	 *
+	 * @return void
+	 */
+	public function enqueue_sora_font( $hook_suffix = '' ) {
+		if ( ! self::should_enqueue_plus_admin_assets( $hook_suffix ) ) {
+			return;
+		}
+		self::enqueue_sora_font_assets( $hook_suffix );
+	}
+
+	/**
+	 * Register the stylesheets for the admin area (admin_enqueue_scripts callback).
+	 *
+	 * @param string $hook_suffix Admin hook suffix.
+	 * @return void
+	 */
+	public function enqueue_styles_on_admin_screen( $hook_suffix ) {
+		if ( ! self::should_enqueue_plus_admin_assets( $hook_suffix ) ) {
+			return;
+		}
+		$this->enqueue_styles();
+	}
+
+	/**
+	 * Register the JavaScript for the admin area (admin_enqueue_scripts callback).
+	 *
+	 * @param string $hook_suffix Admin hook suffix.
+	 * @return void
+	 */
+	public function enqueue_scripts_on_admin_screen( $hook_suffix ) {
+		if ( ! self::should_enqueue_plus_admin_assets( $hook_suffix ) ) {
+			return;
+		}
+		$this->enqueue_scripts();
+	}
+
+	/**
 	 * Register the stylesheets for the admin area.
 	 *
 	 * @since    1.0.0
@@ -75,7 +347,7 @@ class Woosquare_Plus_Admin {
 		 * class.
 		 */
 
-		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/woosquare-plus-admin.css', array(), $this->version, 'all' );
+		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/woosquare-plus-admin.css', array( 'woosquare-sora-font' ), $this->version, 'all' );
 
 		// <!-- Font Awesome -->
 		wp_enqueue_style( 'wosquareplus_font_awesome', 'https://use.fontawesome.com/releases/v5.8.2/css/all.css', array(), $this->version, 'all' );
@@ -84,7 +356,7 @@ class Woosquare_Plus_Admin {
 		// Scrolling-tabs (local – plugin assets).
 		wp_enqueue_style( 'wosquareplus_js_scrolltab', plugin_dir_url( __FILE__ ) . 'css/jquery.scrolling-tabs.min.css', array(), $this->version, 'all' );
 		// Custom css for admin.
-		wp_enqueue_style( 'woosquare_plus_admin_custom', plugin_dir_url( __FILE__ ) . 'css/woosquare-plus-admin-custom.css', array(), $this->version, 'all' );
+		wp_enqueue_style( 'woosquare_plus_admin_custom', plugin_dir_url( __FILE__ ) . 'css/woosquare-plus-admin-custom.css', array( 'woosquare-sora-font' ), $this->version, 'all' );
 	}
 
 	/**
@@ -131,6 +403,9 @@ class Woosquare_Plus_Admin {
 
 	/**
 	 * Check Square scope.
+	 *
+	 * Runs on every admin screen, same as before this security fix, so existing
+	 * merchants still see a missing-scope notice outside plugin pages.
 	 *
 	 * @return void
 	 */
@@ -201,7 +476,7 @@ class Woosquare_Plus_Admin {
 			return;
 		}
 		// URL for the Square connect/disconnect page (you need to adjust this URL to your plugin's connect page).
-		$connect_disconnect_url = admin_url( 'admin.php?page=square-settings' ); // Change this URL to the actual page.
+		$connect_disconnect_url = admin_url( 'admin.php?page=square-settings' );
 
 		// Display a simple and user-friendly notice.
 		echo '<div class="notice notice-error is-dismissible">';
@@ -251,10 +526,18 @@ class Woosquare_Plus_Admin {
 	 * @since    1.0.0
 	 */
 	public function woosquare_plus_menus() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( isset( $_GET['page'] ) && 'square-settings-auth' === sanitize_text_field( wp_unslash( $_GET['page'] ) ) ) {
+			wp_safe_redirect( admin_url( 'admin.php?page=square-settings' ) );
+			exit;
+		}
 
 		$plugin_modules = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), true );
 
-		add_menu_page( 'Woo Square Settings', WOOSQU_PLUS_LABEL, 'manage_options', 'square-settings', array( &$this, 'square_auth_page' ), plugin_dir_url( __FILE__ ) . 'img/square.png' );
+		add_menu_page( 'WC Shop Sync', WOOSQU_PLUS_LABEL, 'manage_options', 'square-settings', array( &$this, 'square_auth_page' ), plugin_dir_url( __FILE__ ) . 'img/square.png' );
+		add_submenu_page( 'square-settings', __( 'Dashboard', 'woosquare' ), __( 'Dashboard', 'woosquare' ), 'manage_options', 'wc-shop-sync-dashboard', array( 'WooSquare_Dashboard', 'render_page' ) );
+		remove_submenu_page( 'square-settings', 'square-settings' );
+		add_submenu_page( 'square-settings', __( 'Square Connect', 'woosquare' ), __( 'Square Connect', 'woosquare' ), 'manage_options', 'square-settings', array( &$this, 'square_auth_page' ) );
 		$this->check_for_auth();
 		if ( ! empty( $plugin_modules['module_page'] ) ) {
 
@@ -276,7 +559,7 @@ class Woosquare_Plus_Admin {
 			}
 			add_submenu_page( 'square-settings', 'Documentation Plus', 'Documentation', 'manage_options', 'square-documentation', array( &$this, 'documentation_plugin_page' ) );
 		}
-		
+
 		// Add Order Sync Logs page only when order-sync-debug=true in URL. Capability check is sufficient for admin menu.
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( isset( $_GET['order-sync-debug'] ) && 'true' === sanitize_text_field( wp_unslash( $_GET['order-sync-debug'] ) ) ) {
@@ -345,11 +628,20 @@ class Woosquare_Plus_Admin {
 			}
 
 			$square->authorize();
+
+			$redirect_args = array( 'page' => 'square-settings' );
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( isset( $_REQUEST['page'] ) && class_exists( 'WooSquare_Dashboard' ) && WooSquare_Dashboard::DASHBOARD_SLUG === sanitize_text_field( wp_unslash( $_REQUEST['page'] ) ) ) {
+				$redirect_args = array(
+					'page'   => WooSquare_Dashboard::DASHBOARD_SLUG,
+					'wizard' => '1',
+					'step'   => 'connect',
+				);
+			}
+
 			wp_safe_redirect(
 				add_query_arg(
-					array(
-						'page' => 'square-settings',
-					),
+					$redirect_args,
 					admin_url( 'admin.php' )
 				)
 			);
@@ -500,12 +792,34 @@ class Woosquare_Plus_Admin {
 	public function en_plugin_act() {
 
 		$plugin_modules = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), true );
+		if ( ! is_array( $plugin_modules ) ) {
+			$plugin_modules = array();
+		}
+
 		if ( ! isset( $_POST['nonce'] ) ||
 			( function_exists( 'wp_verify_nonce' ) &&
 			! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), 'my_woosquare_ajax_nonce' ) )
 		) {
 			wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json(
+				array(
+					'status' => false,
+					'msg'    => __( 'Permission denied.', 'woosquare' ),
+				),
+				403
+			);
+		}
+
+		$msg = wp_json_encode(
+			array(
+				'status' => false,
+				'msg'    => __( 'Invalid request.', 'woosquare' ),
+			)
+		);
+
 		if (
 			! empty( $_POST['action'] ) && ! empty( $_POST['status'] )
 			&& 'en_plugin' === sanitize_text_field( wp_unslash( $_POST['action'] ) )
@@ -513,13 +827,29 @@ class Woosquare_Plus_Admin {
 			&& 'enab' === sanitize_text_field( wp_unslash( $_POST['status'] ) )
 		) {
 			if ( isset( $_POST['pluginid'] ) && sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) ) {
-				$plugin_id                                       = str_replace( 'myonoffswitch_', '', sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) );
+				$plugin_id = str_replace( 'myonoffswitch_', '', sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) );
+				$plugin_id = sanitize_key( $plugin_id );
+
+				if ( ! self::can_activate_module_via_ajax( $plugin_id, $plugin_modules ) ) {
+					wp_send_json(
+						array(
+							'status' => false,
+							'msg'    => __( 'This module cannot be enabled.', 'woosquare' ),
+						),
+						400
+					);
+				}
+
 				$plugin_modules[ $plugin_id ]['module_activate'] = true;
 
 				// Force update using direct DB to ensure it returns true
 				$option_key = 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' );
 				update_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), $plugin_modules );
 				wp_cache_delete( $option_key, 'options' );
+
+				if ( 'items_sync' === $plugin_id ) {
+					$this->wcsyn_create_logs_db();
+				}
 
 			}
 			// below condition for when payment gateway disabled sandbox condition also disabled so it will not conflicts with other features..
@@ -541,7 +871,7 @@ class Woosquare_Plus_Admin {
 			$msg = wp_json_encode(
 				array(
 					'status' => true,
-					'msg'    => 'Addon Successfully Disabled!',
+					'msg'    => 'Addon Successfully Enabled!',
 				)
 			);
 
@@ -553,7 +883,19 @@ class Woosquare_Plus_Admin {
 		) {
 
 			if ( isset( $_POST['pluginid'] ) && sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) ) {
-				$plugin_id                                       = str_replace( 'myonoffswitch_', '', sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) );
+				$plugin_id = str_replace( 'myonoffswitch_', '', sanitize_text_field( wp_unslash( $_POST['pluginid'] ) ) );
+				$plugin_id = sanitize_key( $plugin_id );
+
+				if ( ! array_key_exists( $plugin_id, $plugin_modules ) || ! is_array( $plugin_modules[ $plugin_id ] ) ) {
+					wp_send_json(
+						array(
+							'status' => false,
+							'msg'    => __( 'Unknown module.', 'woosquare' ),
+						),
+						400
+					);
+				}
+
 				$plugin_modules[ $plugin_id ]['module_activate'] = false;
 				
 				// Force update using direct DB to ensure it returns true
@@ -565,7 +907,7 @@ class Woosquare_Plus_Admin {
 			$msg = wp_json_encode(
 				array(
 					'status' => true,
-					'msg'    => 'Addon Successfully Enabled!',
+					'msg'    => 'Addon Successfully Disabled!',
 				)
 			);
 
@@ -634,6 +976,11 @@ class Woosquare_Plus_Admin {
 		$error_message   = '';
 		$success_message = '';
 
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( isset( $_GET['settings-updated'] ) && 'true' === sanitize_text_field( wp_unslash( $_GET['settings-updated'] ) ) ) {
+			$success_message = __( 'Settings updated successfully!', 'woosquare' );
+		}
+
 		// check if the location is not setuped.
 		if ( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ) ) {
 			if ( ! empty( get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ) ) ) {
@@ -670,7 +1017,17 @@ class Woosquare_Plus_Admin {
 					update_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ), $location_id );
 
 				}
-				$success_message = 'Settings updated successfully!';
+
+				wp_safe_redirect(
+					add_query_arg(
+						array(
+							'page'             => 'square-settings',
+							'settings-updated' => 'true',
+						),
+						admin_url( 'admin.php' )
+					)
+				);
+				exit;
 			}
 		}
 		$woo_currency_code    = get_option( 'woocommerce_currency' );

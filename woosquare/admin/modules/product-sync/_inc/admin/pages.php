@@ -105,7 +105,8 @@ function square_settings_page() {
 				update_option( 'enable_woosquare_new_variation_format', isset( $_POST['enable_woosquare_new_variation_format'] ) ? sanitize_text_field( wp_unslash( $_POST['enable_woosquare_new_variation_format'] ) ) : 0 );
 			}
 			if ( isset( $_POST['woosquare_stocksync_webhook'] ) || ( defined( 'WOOSQU_PLUS_LABEL' ) && 'WC Shop Sync Pro' === WOOSQU_PLUS_LABEL ) ) {
-				update_option( 'woosquare_stocksync_webhook', isset( $_POST['woosquare_stocksync_webhook'] ) ? sanitize_text_field( wp_unslash( $_POST['woosquare_stocksync_webhook'] ) ) : 0 );
+				$stocksync_webhook_enabled = isset( $_POST['woosquare_stocksync_webhook'] ) ? sanitize_text_field( wp_unslash( $_POST['woosquare_stocksync_webhook'] ) ) : '0';
+				update_option( 'woosquare_stocksync_webhook', $stocksync_webhook_enabled );
 			}
 			$success_message = 'Settings updated successfully!';
 		}

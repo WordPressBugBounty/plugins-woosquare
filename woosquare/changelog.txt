@@ -2,6 +2,16 @@
 
 All notable changes to this plugin are documented in this file.
 
+= 4.8.0 - Dec 31, 2026 =
+* Improvement - Introduced a new WC Shop Sync Dashboard to provide centralized access to Square connection status, setup wizard, support resources, and plugin features.
+* Improvement - Added a guided Setup Wizard to simplify initial plugin configuration, including Square connection, location selection, module selection, product synchronization, and payment settings.
+* Security - Improved security across product synchronization and administrative AJAX operations.
+* Security - Strengthened permission checks for plugin module activation and administrative actions.
+* Security - Improved Square webhook verification to ensure inventory updates are processed securely.
+* Security - Enhanced payment validation to ensure orders are marked as paid only after successful Square transactions.
+* Security - Improved gift card payment handling to ensure discounts are applied correctly across customer sessions.
+* Security - Strengthened premium module activation safeguards and improved error handling to enhance overall site stability.
+
 = 4.7.8 - Dec 07, 2026 = 
 * Tested for WordPress 7.2 Compatibility
 

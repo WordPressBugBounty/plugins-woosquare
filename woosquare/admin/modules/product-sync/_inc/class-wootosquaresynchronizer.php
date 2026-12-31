@@ -517,11 +517,7 @@ class WooToSquareSynchronizer {
 
 						if ( ! empty( $mod[2] ) ) {
 
-							global $wpdb;
-							$get_var      = 'get_var';
-							$rcount       = $wpdb->$get_var( 'SELECT modifier_set_unique_id FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$mod[2]' " );
-							$get_results  = 'get_results';
-							$raw_modifier = $wpdb->$get_results( "SELECT * FROM {$wpdb->prefix}woosquare_modifier WHERE modifier_id = '$mod[2]'" );
+							$raw_modifier = $this->get_woosquare_modifiers_by_modifier_id( $mod[2] );
 
 							foreach ( $raw_modifier as $raw ) {
 								$mod_ids = '';
@@ -611,12 +607,10 @@ class WooToSquareSynchronizer {
 	 */
 	public function woo_square_plugin_sync_woo_modifier_to_square_modifier( $product_id ) {
 
-		global $wpdb;
-		$modifier_check   = ( explode( '_', $product_id ) );
-		$get_row          = 'get_row';
-		$modifier_checker = $wpdb->$get_row( ( 'SELECT * FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$modifier_check[2]'" ) );
+		$modifier_check   = explode( '_', $product_id );
+		$modifier_checker = $this->get_woosquare_modifier_row_by_id( isset( $modifier_check[2] ) ? $modifier_check[2] : 0 );
 
-		if ( empty( $modifier_checker->modifier_set_unique_id ) ) {
+		if ( empty( $modifier_checker ) || empty( $modifier_checker->modifier_set_unique_id ) ) {
 			if ( strpos( $product_id, 'add_modifier' ) ) {
 
 				// create.
@@ -633,9 +627,8 @@ class WooToSquareSynchronizer {
 				global $wpdb;
 
 				if ( ! empty( $modifier_name[2] ) && ! empty( $modifier_set_name ) ) {
-					$texonomy    = 'pm_' . strtolower( str_replace( ' ', '-', $modifier_set_name ) ) . '_' . ( $modifier_name[2] );
-					$get_results = 'get_results';
-					$term_query  = $wpdb->$get_results( ( 'SELECT term_id FROM ' . $wpdb->prefix . "term_taxonomy WHERE taxonomy = '$texonomy'" ) );
+					$texonomy   = $this->build_product_modifier_taxonomy_from_name( $modifier_set_name, $modifier_name[2] );
+					$term_query = $this->get_term_taxonomy_rows_for_modifier_taxonomy( $texonomy, 'term_id' );
 
 					if ( ! empty( $term_query ) ) {
 						$term_query_key = 0;
@@ -693,8 +686,8 @@ class WooToSquareSynchronizer {
 
 				}
 
-				$tquery = $wpdb->$get_results( ( 'SELECT modifier_set_unique_id FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$modifier_name[2]'" ) );
-				if ( empty( $tquery->modifier_set_unique_id ) ) {
+				$tquery = $this->get_woosquare_modifier_set_unique_id_by_modifier_id( isset( $modifier_name[2] ) ? $modifier_name[2] : 0 );
+				if ( empty( $tquery ) ) {
 					$data_json = wp_json_encode( $data );
 					$url       = $this->square->get_square_v2_url() . 'catalog/object';
 					$result    = wp_remote_post(
@@ -726,9 +719,7 @@ class WooToSquareSynchronizer {
 										if ( $map_id['object_id'] === $result['catalog_object']['id'] ) {
 
 											$modifier_name = $result['catalog_object']['modifier_list_data']['name'];
-											global $wpdb;
-											$get_row     = 'get_row';
-											$modifier_id = $wpdb->$get_row( 'SELECT * FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_set_name ='$modifier_name' OR modifier_slug = '$modifier_name'  AND modifier_set_unique_id IS NULL" );
+											$modifier_id   = $this->get_woosquare_modifier_row_by_set_name_or_slug( $modifier_name );
 
 											if ( ! empty( $modifier_id->modifier_id ) && ! empty( $modifier_id->modifier_set_name ) && empty( $modifier_id->modifier_set_unique_id ) && empty( $modifier_id->modifier_version ) ) {
 																$format = array( '%s', '%d' );
@@ -753,8 +744,8 @@ class WooToSquareSynchronizer {
 
 												$session_modifier_slug = sanitize_text_field( wp_unslash( $_SESSION['modifier_slug'] ) );
 												$session_modifier_id   = sanitize_text_field( wp_unslash( $_SESSION['modifier_id'] ) );
-												$texonomy              = 'pm_' . strtolower( str_replace( ' ', '-', $session_modifier_slug ) ) . '_' . ( $session_modifier_id );
-												$term_query            = $wpdb->$get_results( ( 'SELECT * FROM ' . $wpdb->prefix . "term_taxonomy WHERE taxonomy = '$texonomy'" ) );
+												$texonomy              = $this->build_product_modifier_taxonomy_from_slug( $session_modifier_slug, $session_modifier_id );
+												$term_query            = $this->get_term_taxonomy_rows_for_modifier_taxonomy( $texonomy, 'all' );
 
 												foreach ( $term_query as $kgs => $term ) {
 
@@ -790,9 +781,7 @@ class WooToSquareSynchronizer {
 											$mod = ( explode( '_', $mod ) );
 
 									if ( ! empty( $mod ) ) {
-										global $wpdb;
-										$get_var                 = 'get_var';
-										$rcount                  = $wpdb->$get_var( 'SELECT modifier_set_unique_id FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$mod[2]' " );
+										$rcount                  = $this->get_woosquare_modifier_set_unique_id_by_modifier_id( isset( $mod[2] ) ? $mod[2] : 0 );
 										$mod_array[ $kkey_plus ] = $rcount;
 										++$kkey_plus;
 
@@ -832,11 +821,9 @@ class WooToSquareSynchronizer {
 			}
 		} elseif ( strpos( $product_id, '_modifier' ) ) {
 
-				global $wpdb;
 				$data              = array();
-				$modifier_name     = ( explode( '_', $product_id ) );
-				$get_row           = 'get_row';
-				$modifier_checker  = $wpdb->$get_row( ( 'SELECT * FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$modifier_name[2]'" ) );
+				$modifier_name     = explode( '_', $product_id );
+				$modifier_checker  = $this->get_woosquare_modifier_row_by_id( isset( $modifier_name[2] ) ? $modifier_name[2] : 0 );
 				$modifier_set_name = str_replace( '-', ' ', $modifier_name[5] );
 				$mod_name          = str_replace( '-', ' ', $modifier_name[0] );
 
@@ -897,9 +884,8 @@ class WooToSquareSynchronizer {
 								$selected_type = 'SINGLE';
 							}
 
-							$texonomy    = 'pm_' . strtolower( str_replace( ' ', '-', $modifier_name[5] ) ) . '_' . ( $modifier_name[2] );
-							$get_results = 'get_results';
-							$term_query  = $wpdb->$get_results( ( 'SELECT term_id FROM ' . $wpdb->prefix . "term_taxonomy WHERE taxonomy = '$texonomy'" ) );
+							$texonomy   = $this->build_product_modifier_taxonomy_from_name( $modifier_name[5], $modifier_name[2] );
+							$term_query = $this->get_term_taxonomy_rows_for_modifier_taxonomy( $texonomy, 'term_id' );
 
 							if ( ! empty( $term_query ) ) {
 
@@ -1020,9 +1006,7 @@ class WooToSquareSynchronizer {
 
 								$modifier_name = $result['catalog_object']['modifier_list_data']['name'];
 								$mod_id        = $result['catalog_object']['id'];
-								global $wpdb;
-								$get_row     = 'get_row';
-								$modifier_id = $wpdb->$get_row( 'SELECT * FROM ' . $wpdb->prefix . "woosquare_modifier WHERE  modifier_set_unique_id = '$mod_id'" );
+								$modifier_id   = $this->get_woosquare_modifier_row_by_set_unique_id( $mod_id );
 
 								if ( ! empty( $modifier_id->modifier_id ) && ! empty( $modifier_id->modifier_set_name ) && ! empty( $modifier_id->modifier_set_unique_id ) && ! empty( $modifier_id->modifier_version ) ) {
 
@@ -1046,9 +1030,8 @@ class WooToSquareSynchronizer {
 									if ( ! empty( $_SESSION['modifier_slug'] ) && ! empty( $_SESSION['modifier_id'] ) ) {
 										$session_modifier_slug = sanitize_text_field( wp_unslash( $_SESSION['modifier_slug'] ) );
 										$session_modifier_id   = sanitize_text_field( wp_unslash( $_SESSION['modifier_id'] ) );
-										$texonomy              = 'pm_' . strtolower( str_replace( ' ', '-', $session_modifier_slug ) ) . '_' . ( $session_modifier_id );
-										$get_results           = 'get_results';
-										$term_query            = $wpdb->$get_results( ( 'SELECT * FROM ' . $wpdb->prefix . "term_taxonomy WHERE taxonomy = '$texonomy'" ) );
+										$texonomy              = $this->build_product_modifier_taxonomy_from_slug( $session_modifier_slug, $session_modifier_id );
+										$term_query            = $this->get_term_taxonomy_rows_for_modifier_taxonomy( $texonomy, 'all' );
 										foreach ( $term_query as $kgs => $term ) {
 											if ( empty( $term->description ) ) {
 												$midd = $result['catalog_object']['modifier_list_data']['modifiers'][ $kgs ]['id'];
@@ -1084,9 +1067,7 @@ class WooToSquareSynchronizer {
 								$mod = ( explode( '_', $mod ) );
 
 								if ( ! empty( $mod ) ) {
-									global $wpdb;
-									$get_var        = 'get_var';
-									$rcount         = $wpdb->$get_var( 'SELECT modifier_set_unique_id FROM ' . $wpdb->prefix . "woosquare_modifier WHERE modifier_id = '$mod[2]' " );
+									$rcount         = $this->get_woosquare_modifier_set_unique_id_by_modifier_id( isset( $mod[2] ) ? $mod[2] : 0 );
 									$url            = $this->square->get_square_v2_url() . 'catalog/object/' . $rcount . '?include_related_objects=true';
 									$headers        = array(
 									'Authorization' => 'Bearer ' . $this->square->get_access_token(),
@@ -1618,10 +1599,11 @@ class WooToSquareSynchronizer {
 			$category_square_id = $cat_square_id;
 		}
 
-		$product_details = get_post_meta( $product->ID );
+		$product_details   = get_post_meta( $product->ID );
+		$square_catalog_id = $this->resolve_square_catalog_id( $product_square_id );
 
-		if ( $product_square_id ) {
-			$data['id'] = $product_square_id->id;
+		if ( $square_catalog_id ) {
+			$data['id'] = $square_catalog_id;
 		}
 		$data['name'] = $product->post_title;
 		if ( get_option( 'html_sync_des' ) === '1' ) {
@@ -1713,7 +1695,7 @@ class WooToSquareSynchronizer {
 						'track_inventory' => ( 'yes' === $product_details['_manage_stock'][0] ) ? true : false,
 						'price_money'     => array(
 							'currency_code' => get_option( 'woocommerce_currency' ),
-							'amount'        => $square->format_amount( $product_details['_price'][0], 'wotosq', get_option( 'woocommerce_currency' ) ),
+							'amount'        => $square->format_amount( $this->get_woo_price_for_square_sync( $product_details ), 'wotosq', get_option( 'woocommerce_currency' ) ),
 						),
 						'sale_price'      => isset( $product_details['_sale_price'][0] ) ? $product_details['_sale_price'][0] : null,
 					);
@@ -1839,7 +1821,7 @@ class WooToSquareSynchronizer {
 					'track_inventory' => ( 'yes' === $product_details['_manage_stock'][0] ) ? true : false,
 					'price_money'     => array(
 						'currency_code' => get_option( 'woocommerce_currency' ),
-						'amount'        => $square->format_amount( $product_details['_price'][0], 'wotosq', get_option( 'woocommerce_currency' ) ),
+						'amount'        => $square->format_amount( $this->get_woo_price_for_square_sync( $product_details ), 'wotosq', get_option( 'woocommerce_currency' ) ),
 					),
 					'sale_price'      => isset( $product_details['_sale_price'][0] ) ? $product_details['_sale_price'][0] : null,
 				);
@@ -1852,7 +1834,7 @@ class WooToSquareSynchronizer {
 					'track_inventory' => ( 'yes' === $product_details['_manage_stock'][0] ) ? true : false,
 					'price_money'     => array(
 						'currency_code' => get_option( 'woocommerce_currency' ),
-						'amount'        => $square->format_amount( $product_details['_price'][0], 'wotosq', get_option( 'woocommerce_currency' ) ),
+						'amount'        => $square->format_amount( $this->get_woo_price_for_square_sync( $product_details ), 'wotosq', get_option( 'woocommerce_currency' ) ),
 					),
 					'sale_price'      => isset( $product_details['_sale_price'] ) ? $product_details['_sale_price'][0] : null,
 				);
@@ -1947,7 +1929,7 @@ class WooToSquareSynchronizer {
 			if ( '1' === $sync_on_add_edit ) {
 				$woosquare_pro_edit_fields = get_option( 'woosquare_pro_edit_fields' );
 
-				if ( is_array( $woosquare_pro_edit_fields ) ) {
+				if ( is_array( $woosquare_pro_edit_fields ) && is_object( $product_square_id ) ) {
 					if ( ! in_array( 'title', $woosquare_pro_edit_fields, true ) ) {
 						unset( $data['name'] );
 						if ( ! empty( $product_square_id->name ) ) {
@@ -2012,10 +1994,10 @@ class WooToSquareSynchronizer {
 				}
 			}
 
-			if ( $product_square_id ) {
-				$exist_in_square = $product_square_id;
+			if ( $square_catalog_id ) {
+				$exist_in_square = is_object( $product_square_id ) ? $product_square_id : null;
 
-				if ( ! empty( $exist_in_square->id ) ) {
+				if ( $exist_in_square && ! empty( $exist_in_square->id ) ) {
 					if ( ( ! empty( $exist_in_square->item_data->variations )
 					|| ! empty( $exist_in_square->variations ) )
 					&& ! empty( $data['variations'] )
@@ -2054,15 +2036,10 @@ class WooToSquareSynchronizer {
 							}
 						}
 					}
-					$request  = 'PUT';
-					$item_id  = $product_square_id->id;
-					$prod_cri = 'update';
-				} else {
-					$request = 'POST';
-					// for temporary item id.
-					$item_id  = '#' . $data['name'] . '-t';
-					$prod_cri = 'add';
 				}
+				$request  = 'PUT';
+				$item_id  = $square_catalog_id;
+				$prod_cri = 'update';
 			} else {
 				$request = 'POST';
 				// for temporary item id.
@@ -2131,7 +2108,7 @@ class WooToSquareSynchronizer {
 				$data_json['object']['item_data']['categories'][0]['id']      = $data['category_id'];
 				$data_json['object']['item_data']['reporting_category']['id'] = $data['category_id'];
 			}
-			if ( ! empty( $product_square_id->tax_ids ) ) {
+			if ( is_object( $product_square_id ) && ! empty( $product_square_id->tax_ids ) ) {
 				$data_json['object']['item_data']['tax_ids'] = $product_square_id->tax_ids;
 			}
 			// Preserve existing image_ids when image sync is disabled to prevent image removal.
@@ -2807,6 +2784,225 @@ class WooToSquareSynchronizer {
 		}
 
 		return 200 === $http_code ? true : $response;
+	}
+
+	/**
+	 * Square catalog item ID from meta/API (string) or catalog object.
+	 *
+	 * @param mixed $product_square_id Square ID string, catalog object, or empty.
+	 * @return string Catalog object ID for updates, or empty string.
+	 */
+	private function resolve_square_catalog_id( $product_square_id ) {
+		if ( is_object( $product_square_id ) && ! empty( $product_square_id->id ) ) {
+			return (string) $product_square_id->id;
+		}
+		if ( is_string( $product_square_id ) && '' !== $product_square_id ) {
+			return $product_square_id;
+		}
+
+		return '';
+	}
+
+	/**
+	 * Woo product meta price for Square amount formatting.
+	 *
+	 * @param array $product_details Result of get_post_meta( $id ) without a key.
+	 * @return float|int|string Price value or 0.
+	 */
+	private function get_woo_price_for_square_sync( array $product_details ) {
+		if ( isset( $product_details['_price'][0] ) && '' !== $product_details['_price'][0] && 0 !== (float) $product_details['_price'][0] ) {
+			return $product_details['_price'][0];
+		}
+		if ( isset( $product_details['_regular_price'][0] ) && '' !== $product_details['_regular_price'][0] ) {
+			return $product_details['_regular_price'][0];
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Fetch a woosquare_modifier row by primary key.
+	 *
+	 * @param int|string $modifier_id Modifier database ID.
+	 * @return object|null
+	 */
+	private function get_woosquare_modifier_row_by_id( $modifier_id ) {
+		global $wpdb;
+
+		$modifier_id = absint( $modifier_id );
+		if ( ! $modifier_id ) {
+			return null;
+		}
+
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}woosquare_modifier WHERE modifier_id = %d",
+				$modifier_id
+			)
+		);
+	}
+
+	/**
+	 * Fetch modifier_set_unique_id for a modifier row.
+	 *
+	 * @param int|string $modifier_id Modifier database ID.
+	 * @return string|null
+	 */
+	private function get_woosquare_modifier_set_unique_id_by_modifier_id( $modifier_id ) {
+		global $wpdb;
+
+		$modifier_id = absint( $modifier_id );
+		if ( ! $modifier_id ) {
+			return null;
+		}
+
+		return $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT modifier_set_unique_id FROM {$wpdb->prefix}woosquare_modifier WHERE modifier_id = %d",
+				$modifier_id
+			)
+		);
+	}
+
+	/**
+	 * Fetch all woosquare_modifier rows for a modifier set id.
+	 *
+	 * @param int|string $modifier_id Modifier database ID.
+	 * @return array
+	 */
+	private function get_woosquare_modifiers_by_modifier_id( $modifier_id ) {
+		global $wpdb;
+
+		$modifier_id = absint( $modifier_id );
+		if ( ! $modifier_id ) {
+			return array();
+		}
+
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}woosquare_modifier WHERE modifier_id = %d",
+				$modifier_id
+			)
+		);
+	}
+
+	/**
+	 * Fetch woosquare_modifier row by Square catalog set id.
+	 *
+	 * @param string $mod_id Square modifier list id.
+	 * @return object|null
+	 */
+	private function get_woosquare_modifier_row_by_set_unique_id( $mod_id ) {
+		global $wpdb;
+
+		$mod_id = sanitize_text_field( (string) $mod_id );
+		if ( '' === $mod_id ) {
+			return null;
+		}
+
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}woosquare_modifier WHERE modifier_set_unique_id = %s",
+				$mod_id
+			)
+		);
+	}
+
+	/**
+	 * Fetch woosquare_modifier row by set name or slug (unsynced sets only).
+	 *
+	 * @param string $modifier_name Modifier set name or slug.
+	 * @return object|null
+	 */
+	private function get_woosquare_modifier_row_by_set_name_or_slug( $modifier_name ) {
+		global $wpdb;
+
+		$modifier_name = sanitize_text_field( (string) $modifier_name );
+		if ( '' === $modifier_name ) {
+			return null;
+		}
+
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}woosquare_modifier WHERE ( modifier_set_name = %s OR modifier_slug = %s ) AND modifier_set_unique_id IS NULL",
+				$modifier_name,
+				$modifier_name
+			)
+		);
+	}
+
+	/**
+	 * Build product modifier taxonomy key from a display name fragment.
+	 *
+	 * @param string     $name_part       Modifier name fragment (may contain spaces).
+	 * @param int|string $modifier_db_id  Local modifier id.
+	 * @return string
+	 */
+	private function build_product_modifier_taxonomy_from_name( $name_part, $modifier_db_id ) {
+		$modifier_db_id = absint( $modifier_db_id );
+		if ( ! $modifier_db_id ) {
+			return '';
+		}
+
+		$name_part = str_replace( '-', ' ', (string) $name_part );
+		$name_part = trim( $name_part );
+		if ( '' === $name_part ) {
+			return '';
+		}
+
+		return 'pm_' . strtolower( str_replace( ' ', '-', $name_part ) ) . '_' . $modifier_db_id;
+	}
+
+	/**
+	 * Build product modifier taxonomy key from stored slug + id.
+	 *
+	 * @param string     $modifier_slug   Modifier slug.
+	 * @param int|string $modifier_db_id  Local modifier id.
+	 * @return string
+	 */
+	private function build_product_modifier_taxonomy_from_slug( $modifier_slug, $modifier_db_id ) {
+		$modifier_db_id = absint( $modifier_db_id );
+		if ( ! $modifier_db_id ) {
+			return '';
+		}
+
+		$modifier_slug = sanitize_title( (string) $modifier_slug );
+		if ( '' === $modifier_slug ) {
+			return '';
+		}
+
+		return 'pm_' . $modifier_slug . '_' . $modifier_db_id;
+	}
+
+	/**
+	 * Get term_taxonomy rows for a product modifier taxonomy.
+	 *
+	 * @param string $taxonomy Taxonomy name.
+	 * @param string $fields   Result shape: term_id or all columns.
+	 * @return array
+	 */
+	private function get_term_taxonomy_rows_for_modifier_taxonomy( $taxonomy, $fields = 'term_id' ) {
+		global $wpdb;
+
+		if ( ! is_string( $taxonomy ) || '' === $taxonomy ) {
+			return array();
+		}
+
+		if ( 'all' === $fields ) {
+			return $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT * FROM {$wpdb->prefix}term_taxonomy WHERE taxonomy = %s",
+					$taxonomy
+				)
+			);
+		}
+
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT term_id FROM {$wpdb->prefix}term_taxonomy WHERE taxonomy = %s",
+				$taxonomy
+			)
+		);
 	}
 
 	/**

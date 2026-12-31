@@ -6,7 +6,7 @@ Tags: square, inventory sync, woocommerce Square, credit card, Square payment ga
 Requires at least: 6.7
 Tested up to: 7.2
 Requires PHP: 7.4 
-Stable tag: 4.7.8
+Stable tag: 4.8.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,21 +16,23 @@ Want to add Square Payment Gateway for WooCommerce? Download WC Shop Sync plugin
 
 [👑 Get Pro](https://wcshopsync.com/pricing?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_top) | [Documentation](https://apiexperts.io/documentation/woosquare-plus?utm_source=wordpress.org&utm_medium=wp-org-listing&utm_campaign=readme&utm_content=link_top) | [Support](https://objectsws.atlassian.net/servicedesk/customer/portal/5/group/38)
 
-###  A complete tool to connect WooCommerce with Square
+### A complete tool to connect WooCommerce with Square
 
 https://www.youtube.com/watch?v=_PmNGXUC6Y8&list=PLfn9RBQ-tb1BtYcNsRKlNoeeLN2m5ZolQ&index=12
 
-Can't keep your Square and WooCommerce store in sync❓ If so, then you need to install the ✨ **WC Shop Sync** ✨ plugin. 
+Can't keep your Square and WooCommerce store in sync? Looking for an easier way to connect Square to WooCommerce? If so, you need the ✨ **WC Shop Sync** ✨ plugin.
 
-Besides just a credit card, using the WC Shop Sync plugin, you can add multiple payment options such as (**Google Pay, Apple Pay, Afterpay, Cash App, and ACH Payments**) through Square.
+With the new **WC Shop Sync Dashboard and Guided Setup Wizard**, getting started with your Square WooCommerce integration is easier than ever. Follow the guided setup process to connect your Square account, select your business location, configure the required modules, set up product synchronization, and configure Square payment settings.
+
+Besides accepting credit and debit card payments, WC Shop Sync lets you offer multiple payment options such as **Google Pay, Apple Pay, Afterpay, Cash App, and ACH Payments** through Square.
 
 Isn't that amazing? Wait, there is more! 😀 👇
 
 Additionally, you can sync inventory, customer data, orders, and even sale prices between Square and WooCommerce with just one click.
 
-Furthermore, let your customers earn and redeem loyalty points directly during WooCommerce checkout using their Square rewards. WC Shop Sync now integrates the Square Loyalty Program on your WooCommerce store.
+Furthermore, let your customers earn and redeem loyalty points directly during WooCommerce checkout using their Square rewards. WC Shop Sync also integrates the Square Loyalty Program with your WooCommerce store.
 
-The WC Shop Sync plugin simplifies your e-commerce operations, saving time and improving accuracy between WooCommerce and Square.
+The WC Shop Sync plugin simplifies your e-commerce operations, saving time and improving accuracy between Square and WooCommerce.
 
 == Why Should You Install WC Shop Sync? — 5 Key Reasons ==
 
@@ -40,9 +42,17 @@ But not anymore! 🎉😀
 
 WC Shop Sync solves this problem by connecting Square with WooCommerce so that your inventory, orders, and customer data stay in sync.
 
-Here are four key reasons to install WC Shop Sync today!
+Here are 5 key reasons to install WC Shop Sync today!
 
-⚡ **Reason #1: Add Multiple Payment Options for WooCommerce**
+⚡ **Reason #1: Easily Connect Square to WooCommerce**
+
+Looking for an easier way to connect Square to your WooCommerce store? WC Shop Sync includes a guided Setup Wizard that helps you configure your Square WooCommerce integration step by step.
+
+Connect your Square account, select your location, enable the required modules, configure product synchronization, and set up Square payments through a guided interface.
+
+Whether you're setting up Square POS integration or configuring Square payments for your online store, the Setup Wizard helps simplify the process.
+
+⚡ **Reason #2: Add Multiple Payment Options for WooCommerce**
 
 [According to Baymard Institute](https://baymard.com/lists/cart-abandonment-rate#:~:text=10%25,enough%20payment%20methods), 10% of customers will abandon their shopping carts if their preferred payment methods aren't available.
 
@@ -50,7 +60,7 @@ But don’t worry! With WC Shop Sync, you can easily integrate Square Payment Ga
  
 Having this flexibility with Square Gateway enables you to provide a smooth and convenient checkout experience for your customers.
 
-⚡ **Reason #2: 1-Click Inventory Sync Between Square and WooCommerce**
+⚡ **Reason #3: 1-Click Inventory Sync Between Square and WooCommerce**
 
 As you know, manual inventory updates are time-consuming and prone to errors. 
 
@@ -60,7 +70,7 @@ To make inventory sync management easier, WC Shop Sync offers a **1-click** [inv
 
 This way, you will always be sure that your stock levels are always up-to-date, thus significantly reducing the risk of overselling or stockouts.
 
-⚡ **Reason #3: Real-time Orders and Customer Data Synchronization**
+⚡ **Reason #4: Real-time Orders and Customer Data Synchronization**
 
 Are you having trouble tracking orders and customer data between your Square and WooCommerce stores?
 
@@ -68,7 +78,7 @@ Worry no more! 🙂
 
 WC Shop Sync empowers you to synchronize orders and customer information between Square and WooCommerce in real time. This helps streamline your order management and improve customer service.
 
-⚡ **Reason #4: Detailed Activity Log of Each Inventory Sync Coming Soon**
+⚡ **Reason #5: Detailed Activity Log of Each Inventory Sync Coming Soon**
 
 Monitoring activities such as product sync, orders, customer data, etc., helps maintain transparency and accountability. However, keeping track of all these changes can be a nightmare, especially when you are managing a large inventory. 😣
 
@@ -95,6 +105,10 @@ Here are some of the key features that make WC Shop Sync integrate WooCommerce w
 
 
 ==  Key Features That Our Users 💜 About WC Shop Sync  ==
+
+**✅ Square WooCommerce Setup Wizard & Dashboard:**
+
+Simplify your Square and WooCommerce integration with a guided Setup Wizard. Connect your Square account, select your business location, configure Square payment and product synchronization modules, and manage essential integration settings through a step-by-step setup experience. The centralized dashboard also provides quick access to your Square connection status, setup options, plugin features, and support resources.
 
 **✅ Square Payment Gateway Integration:**
 
@@ -235,6 +249,22 @@ For more in-depth information, [check out the detailed technical documentation](
 = What is WC Shop Sync? =
 
 WC Shop Sync connects WooCommerce with Square POS and keeps your products, inventory, customers, and orders aligned across both platforms. It also adds Square as a payment gateway, so you can accept payments directly through WooCommerce.
+
+= How do I connect Square to WooCommerce? =
+
+You can connect Square to WooCommerce using WC Shop Sync. Install and activate the plugin, open the WC Shop Sync Dashboard, and follow the guided Setup Wizard to connect your Square account, select your location, and configure the required integration settings.
+
+= Does WC Shop Sync have a Square WooCommerce Setup Wizard? =
+
+Yes. WC Shop Sync includes a guided Setup Wizard that helps you configure your Square and WooCommerce integration. It walks you through Square account connection, location selection, module configuration, product synchronization, and payment settings.
+
+= Can I set up Square payments and product synchronization from one plugin? =
+
+Yes. WC Shop Sync allows you to integrate Square Payment Gateway with WooCommerce and synchronize product information between Square and WooCommerce. Available features depend on the plugin version and enabled modules.
+
+= Is WC Shop Sync easy to configure for beginners? =
+
+WC Shop Sync provides a guided Setup Wizard and centralized dashboard to help store owners configure their Square integration through the plugin interface without writing code.
 
 = Can I accept Square payments on my WooCommerce store? =
 
@@ -378,15 +408,24 @@ The Patchstack team will help verify the report, assign a CVE if applicable, and
 6. Select categories and specific products for synchronization
 7. WooCommerce checkout screen to accept Square Payments
 8. Accept Cash App payments on WooCommerce
+9. New WC Shop Sync Dashboard with Square connection status and setup options
+10. Guided Setup Wizard to connect Square with WooCommerce
+11. Select your Square location during the guided setup process
+12. Configure payment and product synchronization modules through the Setup Wizard
 
 == Changelog ==
+
+= 4.8.0 - Dec 31, 2026 =
+* Improvement - Introduced a new WC Shop Sync Dashboard to provide centralized access to Square connection status, setup wizard, support resources, and plugin features.
+* Improvement - Added a guided Setup Wizard to simplify initial plugin configuration, including Square connection, location selection, module selection, product synchronization, and payment settings.
+* Security - Improved security across product synchronization and administrative AJAX operations.
+* Security - Strengthened permission checks for plugin module activation and administrative actions.
+* Security - Improved Square webhook verification to ensure inventory updates are processed securely.
+* Security - Enhanced payment validation to ensure orders are marked as paid only after successful Square transactions.
+* Security - Improved gift card payment handling to ensure discounts are applied correctly across customer sessions.
+* Security - Strengthened premium module activation safeguards and improved error handling to enhance overall site stability.
 
 = 4.7.8 - Dec 07, 2026 = 
 * Tested for WordPress 7.2 Compatibility
 
-= 4.7.7 - Nov 26, 2026 =
-* Improvement - Improved Square-to-WooCommerce product description synchronization to preserve HTML formatting.
-* Improvement - Optimized product image synchronization to prevent unnecessary repeated uploads and gallery metadata growth.
-* Security - Fixed Cross-Site Request Forgery (CSRF) vulnerabilities in administrative settings by enforcing mandatory nonce validation for settings updates.
-* Security - Fixed saved payment token ownership validation vulnerabilities to prevent customers from using payment methods belonging to other customers.
-* Security - Fixed Square Terminal payment verification to prevent WooCommerce orders from being marked as paid without a successfully verified Square payment.
+[View full Changelog](https://plugins.svn.wordpress.org/woosquare/trunk/changelog.txt)

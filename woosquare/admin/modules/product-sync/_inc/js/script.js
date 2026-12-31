@@ -368,9 +368,11 @@
 							if (ress.length > 0) {
 								var i = 0;
 
-								var xReturn = ajaxCall( ress,len,my_ajax_backend_scripts,i );
+								ajaxCall( ress, len, my_ajax_backend_scripts, i, caller, target, sync, currentProdId );
+							} else {
+								jQuery( '#sync-' + target + ' input:checkbox[name="woo_square_' + target + '"][value="' + currentProdId + '"]' ).parent( 'div' ).append( '<span class="dashicons dashicons-no-alt right"></span>' ).addClass( 'sync-failure' );
+								syncCategoryOrProduct( caller, target, sync );
 							}
-							jQuery( '#sync-' + target + ' input:checkbox[name="woo_square_' + target + '"][value="' + currentProdId + '"]' ).parent( 'div' ).append( '<span class="dashicons dashicons-yes right"></span>' ).addClass( 'sync-success' );
 						} else {
 								jQuery( '#sync-' + target + ' input:checkbox[name="' + target + '"][value="' + currentProdId + '"]' ).parent( 'div' ).append( '<span class="dashicons dashicons-no-alt right"></span>' ).addClass( 'sync-failure' );
 						}
@@ -381,15 +383,35 @@
 					jQuery( "#sync-" + target + " input:checkbox[name=woo_square_" + target + "][value=" + currentProdId + "]" ).parent( "div" ).append( "<span class='dashicons dashicons-no-alt right'></span>" ).addClass( 'sync-failure' );
 				},
 				complete: function () {
-					syncCategoryOrProduct( caller, target,sync );
-
+					// WP-1250: update_products runs a nested ajaxCall batch; do not advance/terminate here.
+					if (currentProdId !== "update_products") {
+						syncCategoryOrProduct( caller, target,sync );
+					}
 				}
 			}
 		);
 	}
 
-	function ajaxCall(ress,len,my_ajax_backend_scripts,i)
+	function finishUpdateProductsBatch( caller, target, sync, updateProductsId, batchHadFailure )
 	{
+		var $checkbox = jQuery( '#sync-' + target + ' input:checkbox[name="woo_square_' + target + '"][value="' + updateProductsId + '"]' ).parent( 'div' );
+		if ( batchHadFailure ) {
+			$checkbox.append( '<span class="dashicons dashicons-no-alt right"></span>' ).addClass( 'sync-failure' );
+		} else {
+			$checkbox.append( '<span class="dashicons dashicons-yes right"></span>' ).addClass( 'sync-success' );
+		}
+		syncCategoryOrProduct( caller, target, sync );
+	}
+
+	function ajaxCall(ress, len, my_ajax_backend_scripts, i, caller, target, sync, updateProductsId, batchHadFailure )
+	{
+		if ( typeof batchHadFailure === 'undefined' ) {
+			batchHadFailure = false;
+		}
+		if ( typeof updateProductsId === 'undefined' ) {
+			updateProductsId = 'update_products';
+		}
+
 		if (ress[i] && ress[i].name) {
 			jQuery.ajax(
 				{
@@ -399,45 +421,34 @@
 				}
 			).always(
 				function (html) {
+					var trimmed = ( html && String( html ).trim ) ? String( html ).trim() : '';
+					var wooPostId = parseInt( trimmed, 10 );
+					var itemOk = ! isNaN( wooPostId ) && wooPostId > 0;
+					if ( ! itemOk ) {
+						batchHadFailure = true;
+					}
 
 					jQuery( '#sync-processing' ).text( 'Processing ...' ).prop( 'disabled', 'true' );
 					jQuery( '#sync-processing' ).prop( 'disabled', true );
 
-					/*if (typeof ress[i].name  !== "undefined"){*/
-					/*    jQuery('<div class="square-action sync-success"><input name="woo_square_product" type="checkbox" value="update_products" checked="" disabled="">'+ress[i].name+'<span class="dashicons dashicons-yes right"></span> </div>').appendTo('#sync-product .square-update');
-					jQuery('.sync-data').animate({scrollTop:jQuery('.sync-elements').height()+jQuery('.square-update').height()}, 'fast');
-					*/
-					/*}*/
-					/*if(ress[i].name){*/
-					// if( i<=len ){
-					
 					if (ress[i].name) {
-						jQuery( '<div class="square-action sync-success"><input name="woo_square_product" type="checkbox" value="update_products" checked="" disabled="">' + ress[i].name + '<span class="dashicons dashicons-yes right"></span> </div>' ).appendTo( '#sync-product .square-update' );
+						var rowClass = itemOk ? 'sync-success' : 'sync-failure';
+						var iconClass = itemOk ? 'dashicons-yes' : 'dashicons-no-alt';
+						jQuery( '<div class="square-action ' + rowClass + '"><input name="woo_square_product" type="checkbox" value="update_products" checked="" disabled="">' + ress[i].name + '<span class="dashicons ' + iconClass + ' right"></span> </div>' ).appendTo( '#sync-product .square-update' );
 						scrollHeight = scrollHeight + jQuery( '.square-action' ).height();
 						jQuery( '.scrollwrap' ).animate( {scrollTop:scrollHeight + jQuery( '.sync-success' ).height()}, 'fast' );
 
 						i++;
-						ajaxCall( ress,len,my_ajax_backend_scripts,i );
+						ajaxCall( ress, len, my_ajax_backend_scripts, i, caller, target, sync, updateProductsId, batchHadFailure );
 
 					} else {
 						jQuery( '#sync-processing' ).text( 'Close' );
 						jQuery( '#sync-processing' ).prop( 'disabled', false );
 					}
-
-					// var totalTime = new Date().getTime()-ajaxTime;
-					// var htmls = jQuery.parseJSON( html );
-					// jQuery('.store_id_'+stores_json_encoded[del].Code).css('background-color','#dff0d8');
-					// setTimeout(function(){
-						// jQuery('.store_id_'+stores_json_encoded[del].Code).css('text-decoration','line-through');
-						// jQuery('.store_id_'+stores_json_encoded[del].Code +' + br').remove();
-						// jQuery('.store_id_'+stores_json_encoded[del].Code).fadeOut('slow');
-						// jQuery('#current-count').text(del);
-						// del++;
-					// }, 500);
 				}
 			);
 		} else {
-			endPopup();
+			finishUpdateProductsBatch( caller, target, sync, updateProductsId, batchHadFailure );
 		}
 	}
 

@@ -17,6 +17,294 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class WooSquare_Sync_Logs {
 
+	/**
+	 * Days to keep dashboard summary rows when full log viewer is off.
+	 */
+	const SUMMARY_RETENTION_DAYS = 30;
+
+	/**
+	 * Activated module options for the current environment.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function get_activate_modules() {
+		$modules = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ), array() );
+		return is_array( $modules ) ? $modules : array();
+	}
+
+	/**
+	 * Whether product sync module is active (dashboard summary writes).
+	 *
+	 * @return bool
+	 */
+	public static function is_items_sync_active() {
+		$modules = self::get_activate_modules();
+		return ! empty( $modules['items_sync']['module_activate'] );
+	}
+
+	/**
+	 * Whether the full Sync Products logs viewer module is active.
+	 *
+	 * @return bool
+	 */
+	public static function is_items_sync_log_active() {
+		$modules = self::get_activate_modules();
+		return isset( $modules['items_sync_log']['module_activate'] ) && true === $modules['items_sync_log']['module_activate'];
+	}
+
+	/**
+	 * Whether sync log rows should be written at all.
+	 *
+	 * @return bool
+	 */
+	public static function should_write_sync_log() {
+		return self::is_items_sync_active() || self::is_items_sync_log_active();
+	}
+
+	/**
+	 * Whether per-item detail JSON should be stored (full logs viewer).
+	 *
+	 * @return bool
+	 */
+	public static function should_store_detail_data() {
+		return self::is_items_sync_log_active();
+	}
+
+	/**
+	 * Strip detail payload when only dashboard summary logging is enabled.
+	 *
+	 * @param mixed $data Encoded or raw log detail payload.
+	 * @return string
+	 */
+	private static function prepare_log_data_payload( $data ) {
+		if ( ! self::should_store_detail_data() ) {
+			return '[]';
+		}
+
+		return is_string( $data ) ? $data : wp_json_encode( $data );
+	}
+
+	/**
+	 * Prune old summary-only rows to keep the table lean.
+	 *
+	 * @return void
+	 */
+	private static function maybe_prune_summary_logs() {
+		if ( self::should_store_detail_data() ) {
+			return;
+		}
+
+		if ( get_transient( 'woosquare_sync_log_prune_lock' ) ) {
+			return;
+		}
+
+		set_transient( 'woosquare_sync_log_prune_lock', 1, DAY_IN_SECONDS );
+
+		global $wpdb;
+
+		$table   = $wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE;
+		$get_var = 'get_var';
+		if ( $wpdb->$get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			return;
+		}
+
+		$cutoff      = gmdate( 'Y-m-d H:i:s', time() - ( self::SUMMARY_RETENTION_DAYS * DAY_IN_SECONDS ) );
+		$environment = get_transient( 'is_sandbox' );
+		$query       = 'query';
+
+		$wpdb->$query(
+			$wpdb->prepare(
+				"DELETE FROM {$table} WHERE log_time < %s AND enviroment = %s", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$cutoff,
+				$environment
+			)
+		);
+	}
+
+	/**
+	 * Delete sync-session transients and their object-cache copies.
+	 *
+	 * @param array<int, string> $transient_names Transient names without prefix.
+	 * @return void
+	 */
+	public static function clear_session_log_transients( array $transient_names ) {
+		foreach ( $transient_names as $transient_name ) {
+			delete_transient( $transient_name );
+			wp_cache_delete( '_transient_' . $transient_name, 'options' );
+			wp_cache_delete( '_transient_timeout_' . $transient_name, 'options' );
+		}
+	}
+
+	/**
+	 * Persist the active manual-sync log row id for follow-up updates.
+	 *
+	 * @param string $transient_name Transient name without prefix.
+	 * @param int    $log_id         Log row id.
+	 * @return void
+	 */
+	public static function save_session_log_id( $transient_name, $log_id ) {
+		$log_id = absint( $log_id );
+		if ( ! $log_id ) {
+			return;
+		}
+
+		self::clear_session_log_transients( array( $transient_name ) );
+		set_transient( $transient_name, $log_id, 300 );
+	}
+
+	/**
+	 * Merge one sync result into the session transient without reindexing keys.
+	 *
+	 * @param array<string|int, mixed> $existing   Existing transient payload.
+	 * @param int                      $entity_id  Woo product or term id.
+	 * @param string                   $pro_status add|update|failed|delete.
+	 * @param array<string, mixed>     $entry      Sync result payload.
+	 * @return array<string|int, mixed>
+	 */
+	public static function merge_sync_log_transient( $existing, $entity_id, $pro_status, $entry ) {
+		if ( ! is_array( $existing ) ) {
+			$existing = array();
+		}
+
+		$entity_id = absint( $entity_id );
+		if ( ! $entity_id || empty( $pro_status ) || ! is_array( $entry ) ) {
+			return $existing;
+		}
+
+		if ( ! isset( $existing[ $entity_id ] ) || ! is_array( $existing[ $entity_id ] ) ) {
+			$existing[ $entity_id ] = array();
+		}
+
+		$existing[ $entity_id ][ $pro_status ] = $entry;
+
+		return $existing;
+	}
+
+	/**
+	 * Whether a sync log row exists in the current database table.
+	 *
+	 * @param int $log_id Log row id.
+	 * @return bool
+	 */
+	public static function sync_log_row_exists( $log_id ) {
+		$log_id = absint( $log_id );
+		if ( ! $log_id || ! defined( 'WOO_SQUARE_ITEM_SYNC_LOGS_TABLE' ) ) {
+			return false;
+		}
+
+		global $wpdb;
+
+		$table   = $wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE;
+		$get_var = 'get_var';
+
+		if ( $wpdb->$get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+			return false;
+		}
+
+		$found = $wpdb->$get_var(
+			$wpdb->prepare(
+				"SELECT id FROM {$table} WHERE id = %d LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$log_id
+			)
+		);
+
+		return ! empty( $found );
+	}
+
+	/**
+	 * Resolve a stale session log id to a real row id when possible.
+	 *
+	 * @param int    $log_id    Candidate log row id from transient.
+	 * @param string $direction Sync direction.
+	 * @param string $item      product|category.
+	 * @return int
+	 */
+	public static function resolve_log_id_for_update( $log_id, $direction, $item ) {
+		$log_id = absint( $log_id );
+		if ( $log_id && self::sync_log_row_exists( $log_id ) ) {
+			return $log_id;
+		}
+
+		if ( ! defined( 'WOO_SQUARE_ITEM_SYNC_LOGS_TABLE' ) ) {
+			return 0;
+		}
+
+		global $wpdb;
+
+		$table       = $wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE;
+		$get_var     = 'get_var';
+		$environment = get_transient( 'is_sandbox' );
+
+		$fallback = $wpdb->$get_var(
+			$wpdb->prepare(
+				"SELECT id FROM {$table} WHERE sync_direction = %s AND enviroment = %s AND item = %s ORDER BY id DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				$direction,
+				$environment,
+				$item
+			)
+		);
+
+		return absint( $fallback );
+	}
+
+	/**
+	 * Infer log item type from accumulated session payload.
+	 *
+	 * @param array<string|int, mixed> $data Session sync payload.
+	 * @return string
+	 */
+	private static function infer_log_item_from_session_data( $data ) {
+		if ( ! is_array( $data ) ) {
+			return 'product';
+		}
+
+		foreach ( $data as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+
+			$key = key( $entry );
+			if ( isset( $entry[ $key ]['item'] ) && 'category' === $entry[ $key ]['item'] ) {
+				return 'category';
+			}
+		}
+
+		return 'product';
+	}
+
+	/**
+	 * Finalize a manual sync log row from session transients (terminate safety net).
+	 *
+	 * @param string $data_transient_name   Session data transient name.
+	 * @param string $log_id_transient_name Session log id transient name.
+	 * @param string $direction             Sync direction.
+	 * @return void
+	 */
+	public static function flush_manual_sync_log_from_transient( $data_transient_name, $log_id_transient_name, $direction ) {
+		if ( ! self::should_write_sync_log() ) {
+			return;
+		}
+
+		$data = get_transient( $data_transient_name );
+		if ( empty( $data ) || ! is_array( $data ) ) {
+			return;
+		}
+
+		$item     = self::infer_log_item_from_session_data( $data );
+		$log_id   = get_transient( $log_id_transient_name );
+		$log_id   = self::resolve_log_id_for_update( $log_id, $direction, $item );
+		$instance = new self();
+
+		if ( $log_id ) {
+			$instance->log_data_request( $data, $log_id, $direction, $item );
+			return;
+		}
+
+		$new_log_id = $instance->log_data_request( $data, '', $direction, $item );
+		if ( $new_log_id ) {
+			self::save_session_log_id( $log_id_transient_name, $new_log_id );
+		}
+	}
 
 	/**
 	 * Constructor for the Square Product sync logs.
@@ -71,7 +359,11 @@ class WooSquare_Sync_Logs {
 	 * @return int|void The ID of the created or updated log entry, or void if an existing log entry was updated.
 	 */
 	public function delete_product_log_data_request( $data, $log_id, $item, $direction ) {
-		global $wpdb;
+		if ( ! self::should_write_sync_log() || empty( $data ) ) {
+			return;
+		}
+
+		$store_detail = self::should_store_detail_data();
 
 		if ( ! empty( $data ) ) {
 			$delete_pro = array();
@@ -98,6 +390,9 @@ class WooSquare_Sync_Logs {
 
 			$date = gmdate( 'Y-m-d H:i:s' );
 
+			$detail_payload = $store_detail ? wp_json_encode( $delete_pro ) : '[]';
+			$log_id         = self::resolve_log_id_for_update( $log_id, $direction, $item );
+
 			if ( empty( $log_id ) ) {
 
 				$log_id = $this->woosquare_item_sync_logs(
@@ -106,21 +401,21 @@ class WooSquare_Sync_Logs {
 					$message,
 					$direction,
 					'',
-					wp_json_encode( $delete_pro ),
+					$detail_payload,
 				);
 				return $log_id;
-			} else {
-				$this->woosquare_item_sync_update_logs(
-					$date,
-					$status,
-					$message,
-					$direction,
-					'',
-					wp_json_encode( $delete_pro ),
-					$log_id,
-				);
-				return;
 			}
+
+			$this->woosquare_item_sync_update_logs(
+				$date,
+				$status,
+				$message,
+				$direction,
+				'',
+				$detail_payload,
+				$log_id,
+			);
+			return;
 		}
 	}
 
@@ -139,7 +434,11 @@ class WooSquare_Sync_Logs {
 	 * @return int|void The ID of the created or updated log entry, or void if an existing log entry was updated.
 	 */
 	public function log_data_request( $data, $log_id, $direction, $item ) {
-		global $wpdb;
+		if ( ! self::should_write_sync_log() || empty( $data ) ) {
+			return;
+		}
+
+		$store_detail = self::should_store_detail_data();
 
 		if ( ! empty( $data ) ) {
 			$product_data        = array();
@@ -159,55 +458,60 @@ class WooSquare_Sync_Logs {
 						}
 					}
 					if ( isset( $id ) && ! empty( $id ) ) {
-						if ( isset( $sync_pro[ key( $sync_pro ) ]['item'] ) && 'category' === $sync_pro[ key( $sync_pro ) ]['item'] ) {
-							$category = get_term_by( 'id', $id, 'product_cat' );
+						$sync_key = key( $sync_pro );
+						if ( isset( $sync_pro[ $sync_key ]['item'] ) && 'category' === $sync_pro[ $sync_key ]['item'] ) {
+							if ( $store_detail ) {
+								$category = get_term_by( 'id', $id, 'product_cat' );
 
-							$product_data[] = array(
-								'name'    => $category->name,
-								'item'    => 'category',
-								'status'  => key( $sync_pro ),
-								'message' => $sync_pro[ key( $sync_pro ) ]['message'],
-							);
-							if ( 'add' === key( $sync_pro ) ) {
-								$category_add_pro[ $id ] = key( $sync_pro );
-							} elseif ( 'update' === key( $sync_pro ) ) {
-								$category_update_pro[ $id ] = key( $sync_pro );
-							} elseif ( 'failed' === key( $sync_pro ) ) {
-								$category_failed_pro[ $id ] = key( $sync_pro );
+								$product_data[] = array(
+									'name'    => $category->name,
+									'item'    => 'category',
+									'status'  => $sync_key,
+									'message' => $sync_pro[ $sync_key ]['message'],
+								);
+							}
+							if ( 'add' === $sync_key ) {
+								$category_add_pro[ $id ] = $sync_key;
+							} elseif ( 'update' === $sync_key ) {
+								$category_update_pro[ $id ] = $sync_key;
+							} elseif ( 'failed' === $sync_key ) {
+								$category_failed_pro[ $id ] = $sync_key;
 							}
 						} else {
-							$product = wc_get_product( $id );
+							if ( $store_detail ) {
+								$product = wc_get_product( $id );
 
-							if ( isset( $product ) && ! empty( $product ) ) {
-								$sku         = $product->get_sku();
-								$pro_message = $sync_pro[ key( $sync_pro ) ]['message'];
-								if ( 'variable' === $product->get_type() ) {
-											$product_variation_skus = '';
-											$variations             = $product->get_available_variations();
-											$variations_id          = wp_list_pluck( $variations, 'variation_id' );
-									foreach ( $variations_id as $var_id ) {
-										$product_var             = wc_get_product( $var_id );
-										$product_variation_skus .= $product_var->get_sku() . ', ';
+								if ( isset( $product ) && ! empty( $product ) ) {
+									$sku         = $product->get_sku();
+									$pro_message = $sync_pro[ $sync_key ]['message'];
+									if ( 'variable' === $product->get_type() ) {
+												$product_variation_skus = '';
+												$variations             = $product->get_available_variations();
+												$variations_id          = wp_list_pluck( $variations, 'variation_id' );
+										foreach ( $variations_id as $var_id ) {
+											$product_var             = wc_get_product( $var_id );
+											$product_variation_skus .= $product_var->get_sku() . ', ';
+										}
+											$sku     = $product_variation_skus;
+										$pro_key     = $sync_key;
+										$pro_message = ( $sync_pro[ $pro_key ]['message'] ?? '' ) .
+													( isset( $sync_pro[ $pro_key ]['var_error']['message'] ) ? ' - ' . $sync_pro[ $pro_key ]['var_error']['message'] : '' );
+
 									}
-										$sku     = $product_variation_skus;
-									$pro_key     = key( $sync_pro );
-									$pro_message = ( $sync_pro[ $pro_key ]['message'] ?? '' ) .
-												( isset( $sync_pro[ $pro_key ]['var_error']['message'] ) ? ' - ' . $sync_pro[ $pro_key ]['var_error']['message'] : '' );
-
+									$product_data[] = array(
+										'name'    => $product->get_name(),
+										'sku'     => $sku,
+										'status'  => $sync_key,
+										'message' => $pro_message,
+									);
 								}
-								$product_data[] = array(
-									'name'    => $product->get_name(),
-									'sku'     => $sku,
-									'status'  => key( $sync_pro ),
-									'message' => $pro_message,
-								);
-								if ( 'add' === key( $sync_pro ) ) {
-									$add_pro[ $id ] = key( $sync_pro );
-								} elseif ( 'update' === key( $sync_pro ) ) {
-									$update_pro[ $id ] = key( $sync_pro );
-								} elseif ( 'failed' === key( $sync_pro ) ) {
-									$failed_pro[ $id ] = key( $sync_pro );
-								}
+							}
+							if ( 'add' === $sync_key ) {
+								$add_pro[ $id ] = $sync_key;
+							} elseif ( 'update' === $sync_key ) {
+								$update_pro[ $id ] = $sync_key;
+							} elseif ( 'failed' === $sync_key ) {
+								$failed_pro[ $id ] = $sync_key;
 							}
 						}
 					}
@@ -260,7 +564,10 @@ class WooSquare_Sync_Logs {
 				$status = __( 'Sync Successful', 'woosquare' );
 			}
 
-			$date = gmdate( 'Y-m-d H:i:s' );
+			$date           = gmdate( 'Y-m-d H:i:s' );
+			$detail_payload = $store_detail ? wp_json_encode( $product_data ) : '[]';
+			$log_id         = self::resolve_log_id_for_update( $log_id, $direction, $item );
+
 			if ( empty( $log_id ) ) {
 
 				$log_id = $this->woosquare_item_sync_logs(
@@ -269,21 +576,21 @@ class WooSquare_Sync_Logs {
 					$message,
 					$direction,
 					$item,
-					wp_json_encode( $product_data ),
+					$detail_payload,
 				);
 				return $log_id;
-			} else {
-				$this->woosquare_item_sync_update_logs(
-					$date,
-					$status,
-					$message,
-					$direction,
-					$item,
-					wp_json_encode( $product_data ),
-					$log_id,
-				);
-				return;
 			}
+
+			$this->woosquare_item_sync_update_logs(
+				$date,
+				$status,
+				$message,
+				$direction,
+				$item,
+				$detail_payload,
+				$log_id,
+			);
+			return;
 		}
 	}
 
@@ -302,27 +609,29 @@ class WooSquare_Sync_Logs {
 	 * @param mixed  $data      Additional data related to the sync event (can be an array or serialized string).
 	 */
 	public function woosquare_item_sync_logs( $time, $status, $message, $direction, $item, $data ) {
-		$activate_modules_woosquare_plus = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ) );
-		if ( isset( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) && true === $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) {
-			global $wpdb;
-			$insert = 'insert';
-			if ( ! empty( $message ) ) {
+		if ( ! self::should_write_sync_log() || empty( $message ) ) {
+			return;
+		}
 
-				$result = $wpdb->$insert(
-					$wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE,
-					array(
-						'log_time'       => $time,
-						'status'         => $status,
-						'message'        => $message,
-						'sync_direction' => $direction,
-						'item'           => $item,
-						'enviroment'     => get_transient( 'is_sandbox' ),
-						'data'           => $data,
-					)
-				);
+		global $wpdb;
+		$insert = 'insert';
 
-				return $wpdb->insert_id;
-			}
+		$result = $wpdb->$insert(
+			$wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE,
+			array(
+				'log_time'       => $time,
+				'status'         => $status,
+				'message'        => $message,
+				'sync_direction' => $direction,
+				'item'           => $item,
+				'enviroment'     => get_transient( 'is_sandbox' ),
+				'data'           => self::prepare_log_data_payload( $data ),
+			)
+		);
+
+		if ( $result ) {
+			self::maybe_prune_summary_logs();
+			return $wpdb->insert_id;
 		}
 	}
 
@@ -342,27 +651,26 @@ class WooSquare_Sync_Logs {
 	 * @param int    $log_id    The ID of the sync log to update.
 	 */
 	public function woosquare_item_sync_update_logs( $time, $status, $message, $direction, $item, $data, $log_id ) {
-		$activate_modules_woosquare_plus = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ) );
-		if ( isset( $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) && true === $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) {
-			global $wpdb;
-			$update = 'update';
-			if ( ! empty( $log_id ) ) {
-
-				$result = $wpdb->$update(
-					$wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE,
-					array(
-						'log_time'       => $time,
-						'status'         => $status,
-						'message'        => $message,
-						'sync_direction' => $direction,
-						'item'           => $item,
-						'enviroment'     => get_transient( 'is_sandbox' ),
-						'data'           => $data,
-					),
-					array( 'id' => $log_id )
-				);
-			}
+		if ( ! self::should_write_sync_log() || empty( $log_id ) ) {
+			return;
 		}
+
+		global $wpdb;
+		$update = 'update';
+
+		$wpdb->$update(
+			$wpdb->prefix . WOO_SQUARE_ITEM_SYNC_LOGS_TABLE,
+			array(
+				'log_time'       => $time,
+				'status'         => $status,
+				'message'        => $message,
+				'sync_direction' => $direction,
+				'item'           => $item,
+				'enviroment'     => get_transient( 'is_sandbox' ),
+				'data'           => self::prepare_log_data_payload( $data ),
+			),
+			array( 'id' => $log_id )
+		);
 	}
 
 	/**

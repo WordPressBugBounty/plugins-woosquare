@@ -34,6 +34,18 @@ function check_sync_start_conditions() {
 }
 
 /**
+ * Require WooCommerce management capability for product sync AJAX handlers.
+ *
+ * @return void
+ */
+function woosquare_product_sync_require_manage_woocommerce() {
+	// phpcs:ignore WordPress.WP.Capabilities.Unknown -- WooCommerce core capability.
+	if ( ! current_user_can( 'manage_woocommerce' ) ) {
+		wp_die( esc_html__( 'Cheatin&#8217; huh?', 'woosquare-square' ) );
+	}
+}
+
+/**
  * Database Direct Write: Save square_to_woo data to wp_options table
  *
  * @param array $data Data to save.
@@ -122,6 +134,7 @@ function woo_square_plugin_get_non_sync_woo_data() {
 	if ( ! isset( $_REQUEST['woosquare_popup_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_REQUEST['woosquare_popup_nonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		exit();
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	$check_flag  = check_sync_start_conditions();
 	$total_pages = 0;
 	$limit       = 0;
@@ -395,6 +408,14 @@ function woo_square_plugin_get_non_sync_woo_data() {
 
 	$woo_to_square_target_categories['woo_to_square']['target_categories'] = $target_categories;
 	set_transient( 'woo_to_square_target_categories', $woo_to_square_target_categories, 1000 );
+
+	$woo_to_square_target_products = array(
+		'woo_to_square' => array(
+			'target_products' => $target_products,
+		),
+	);
+	set_transient( 'woo_to_square_target_products', $woo_to_square_target_products, 1000 );
+
 	$_SESSION['woo_to_square']['square_items'] = $square_items_modified;
 	$category_checked                          = get_option( 'woo_square_listsaved_categoryChecked', false );
 
@@ -431,6 +452,7 @@ function woo_square_listsaved() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 
 	$saveto = isset( $_REQUEST['saveto'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['saveto'] ) ) : '';
 	delete_option( 'woo_square_listsaved_products_' . $saveto );
@@ -509,6 +531,7 @@ function woo_square_get_data_by_category() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	if ( isset( $_POST['selected_categories'] ) ) {
 		$selected_categories = array_map( 'sanitize_text_field', wp_unslash( $_POST['selected_categories'] ) );
 		$caller              = isset( $_POST['caller'] ) ? sanitize_text_field( wp_unslash( $_POST['caller'] ) ) : '';
@@ -571,6 +594,7 @@ function woo_square_get_data_by_category() {
  * @return void
  */
 function woo_square_plugin_start_manual_woo_to_square_sync() {
+	woosquare_product_sync_require_manage_woocommerce();
 
 	$check_flag = check_sync_start_conditions();
 	if ( true !== $check_flag ) {
@@ -588,10 +612,21 @@ function woo_square_plugin_start_manual_woo_to_square_sync() {
 	unset( $_SESSION['woo_delete_product_log_id'] );
 	delete_transient( 'woo_product_delete_log' );
 	delete_transient( 'woo_delete_product_log_id' );
-	delete_transient( 'woo_product_sync_log_transient' );
-	delete_transient( 'woo_product_sync_log_id_transient' );
 	delete_transient( 'woo_product_delete_log_transient' );
-	delete_transient( 'woo_delete_product_log_id_transient' );
+	if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
+		WooSquare_Sync_Logs::clear_session_log_transients(
+			array(
+				'woo_product_sync_log_transient',
+				'woo_product_sync_log_id_transient',
+				'woo_product_delete_log_transient',
+				'woo_delete_product_log_id_transient',
+			)
+		);
+	} else {
+		delete_transient( 'woo_product_sync_log_transient' );
+		delete_transient( 'woo_product_sync_log_id_transient' );
+		delete_transient( 'woo_delete_product_log_id_transient' );
+	}
 
 	$woo_to_square_target_categories['woo_to_square']['target_products']['parent_id'] =
 		isset( $woo_to_square_target_categories['woo_to_square']['target_categories']['parent_id'] ) ? $woo_to_square_target_categories['woo_to_square']['target_categories']['parent_id'] : '';
@@ -611,6 +646,7 @@ function woo_square_plugin_sync_woo_category_to_square() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	if ( session_status() === PHP_SESSION_NONE ) {
 		woosquare_maybe_start_session();
 	}
@@ -638,14 +674,18 @@ function woo_square_plugin_sync_woo_category_to_square() {
 			$category = get_term_by( 'id', $cat_id, 'product_cat' );
 			$result   = $square_synchronizer->add_category( $category );
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
-				$woo_product_sync_log_transient[ $cat_id ][ $result['pro_status'] ] = $result;
-				$woo_product_sync_log_transient                                     = array_merge( $woo_product_sync_log_transientt, $woo_product_sync_log_transient );
+				$woo_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+					$woo_product_sync_log_transientt,
+					$cat_id,
+					$result['pro_status'],
+					$result
+				);
 				set_transient( 'woo_product_sync_log_transient', $woo_product_sync_log_transient, 300 );
 				$woo_product_sync_log_id_transient = get_transient( 'woo_product_sync_log_id_transient' );
 				$woosquare_sync_log                = new WooSquare_Sync_Logs();
 				$log_id                            = $woosquare_sync_log->log_data_request( $woo_product_sync_log_transient, $woo_product_sync_log_id_transient, 'woo_to_square', 'category' );
 				if ( ! empty( $log_id ) ) {
-					set_transient( 'woo_product_sync_log_id_transient', $log_id, 300 );
+					WooSquare_Sync_Logs::save_session_log_id( 'woo_product_sync_log_id_transient', $log_id );
 				}
 			}
 			if ( true === $result['status'] ) {
@@ -661,14 +701,18 @@ function woo_square_plugin_sync_woo_category_to_square() {
 			$category->term_id = $cat_id;
 			$result            = $square_synchronizer->edit_category( $category, $woo_to_square_target_categories['woo_to_square']['target_categories'][ $cat_id ]['square_id'] );
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
-				$woo_product_sync_log_transient[ $cat_id ][ $result['pro_status'] ] = $result;
-				$woo_product_sync_log_transient                                     = array_merge( $woo_product_sync_log_transientt, $woo_product_sync_log_transient );
+				$woo_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+					$woo_product_sync_log_transientt,
+					$cat_id,
+					$result['pro_status'],
+					$result
+				);
 				set_transient( 'woo_product_sync_log_transient', $woo_product_sync_log_transient, 300 );
 				$woo_product_sync_log_id_transient = get_transient( 'woo_product_sync_log_id_transient' );
 				$woosquare_sync_log                = new WooSquare_Sync_Logs();
 				$log_id                            = $woosquare_sync_log->log_data_request( $woo_product_sync_log_transient, $woo_product_sync_log_id_transient, 'woo_to_square', 'category' );
 				if ( ! empty( $log_id ) ) {
-					set_transient( 'woo_product_sync_log_id_transient', $log_id, 300 );
+					WooSquare_Sync_Logs::save_session_log_id( 'woo_product_sync_log_id_transient', $log_id );
 				}
 			}
 			if ( true === $result['status'] ) {
@@ -750,6 +794,7 @@ function woo_square_plugin_sync_woo_product_to_square() {
 		ob_end_clean();
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	if ( session_status() === PHP_SESSION_NONE ) {
 		woosquare_maybe_start_session();
 	}
@@ -879,15 +924,19 @@ function woo_square_plugin_sync_woo_product_to_square() {
 					
 					if ( class_exists( 'WooSquare_Sync_Logs' ) && is_array( $result ) ) {
 						if ( isset( $result['pro_status'] ) ) {
-							$woo_product_sync_log_transient[ $product_id ][ $result['pro_status'] ] = $result;
+							$woo_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+								$woo_product_sync_log_transientt,
+								$product_id,
+								$result['pro_status'],
+								$result
+							);
 						}
-						$woo_product_sync_log_transient = array_merge( $woo_product_sync_log_transientt, $woo_product_sync_log_transient );
 						set_transient( 'woo_product_sync_log_transient', $woo_product_sync_log_transient, 300 );
 						$woo_product_sync_log_id_transient = get_transient( 'woo_product_sync_log_id_transient' );
 						$woosquare_sync_log                = new WooSquare_Sync_Logs();
 						$log_id                            = $woosquare_sync_log->log_data_request( $woo_product_sync_log_transient, $woo_product_sync_log_id_transient, 'woo_to_square', 'product' );
 						if ( ! empty( $log_id ) ) {
-							set_transient( 'woo_product_sync_log_id_transient', $log_id, 300 );
+							WooSquare_Sync_Logs::save_session_log_id( 'woo_product_sync_log_id_transient', $log_id );
 						}
 					}
 					// update post meta.
@@ -931,10 +980,7 @@ function delete_manual_woo_sync_transients() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html__( 'Cheatin&#8217; huh?', 'woosquare' ) );
 	}
-	// phpcs:ignore WordPress.WP.Capabilities.Unknown -- WooCommerce core capability.
-	if ( ! current_user_can( 'manage_woocommerce' ) ) {
-		wp_die( esc_html__( 'Cheatin&#8217; huh?', 'woosquare' ) );
-	}
+	woosquare_product_sync_require_manage_woocommerce();
 	delete_transient( 'getProductsSquareIds' );
 	delete_transient( 'getUnsynchronizedProducts' );
 	delete_transient( 'square_itemsss' );
@@ -963,6 +1009,7 @@ function delete_manual_woo_sync_transients() {
  * @return void Outputs a result indicating the successful termination of the synchronization.
  */
 function woo_square_plugin_terminate_manual_woo_sync() {
+	woosquare_product_sync_require_manage_woocommerce();
 
 	// stop synchronization if only started manually.
 	if ( ! strcmp( get_option( 'woo_square_running_sync' ), 'manual' ) ) {
@@ -975,10 +1022,33 @@ function woo_square_plugin_terminate_manual_woo_sync() {
 	delete_transient( 'getUnsynchronizedCategories' );
 	delete_transient( 'getCategoriesSquareIds' );
 	$woo_to_square_target_products = get_transient( 'woo_to_square_target_products' );
-	// ensure function is not called twice.
-	if ( ! isset( $woo_to_square_target_products['woo_to_square'] ) ) {
+	$woo_product_sync_log_snapshot = get_transient( 'woo_product_sync_log_transient' );
+	$has_session_log               = is_array( $woo_product_sync_log_snapshot ) && ! empty( $woo_product_sync_log_snapshot );
+	// Ensure function is not called twice; allow finalize when session log exists (legacy paths missing target map).
+	if ( ! isset( $woo_to_square_target_products['woo_to_square'] ) && ! $has_session_log ) {
 		return;
 	}
+
+	if ( class_exists( 'WooSquare_Dashboard' ) ) {
+		WooSquare_Dashboard::record_manual_sync_activity_from_transient( 'woo_product_sync_log_transient' );
+	}
+
+	if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
+		WooSquare_Sync_Logs::flush_manual_sync_log_from_transient(
+			'woo_product_sync_log_transient',
+			'woo_product_sync_log_id_transient',
+			'woo_to_square'
+		);
+		WooSquare_Sync_Logs::clear_session_log_transients(
+			array(
+				'woo_product_sync_log_transient',
+				'woo_product_sync_log_id_transient',
+				'woo_product_delete_log_transient',
+				'woo_delete_product_log_id_transient',
+			)
+		);
+	}
+
 	delete_transient( 'woo_to_square_target_products' );
 
 	echo '1';
@@ -991,6 +1061,10 @@ function woo_square_plugin_terminate_manual_woo_sync() {
  * This function gets all Square data that has not yet been synchronized with WooCommerce.
  */
 function woo_square_plugin_get_non_sync_square_data() {
+	if ( ! isset( $_REQUEST['woosquare_popup_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_REQUEST['woosquare_popup_nonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
+		exit();
+	}
+	woosquare_product_sync_require_manage_woocommerce();
 
 	delete_transient( 'selected_sync_categories' );
 	$check_flag = check_sync_start_conditions();
@@ -1243,6 +1317,7 @@ function woo_square_plugin_get_non_sync_square_data() {
  * @return void Outputs the result of the synchronization process.
  */
 function woo_square_plugin_start_manual_square_to_woo_sync() {
+	woosquare_product_sync_require_manage_woocommerce();
 
 	$check_flag = check_sync_start_conditions();
 	if ( true !== $check_flag ) {
@@ -1269,15 +1344,30 @@ function woo_square_plugin_start_manual_square_to_woo_sync() {
 	delete_transient( 'woo_product_delete_log' );
 	delete_transient( 'woo_product_delete_log_id_transient' );
 	delete_transient( 'woo_product_delete_log_transient' );
-	delete_transient( 'square_product_sync_log_transient' );
-	delete_transient( 'square_product_sync_log_id_transient' );
 	delete_transient( 'woo_delete_product_log_id' );
+
 	if ( class_exists( 'WooSquare_Utils' ) ) {
 		WooSquare_Utils::delete_square_to_woo_manual_update_items_catalog();
 	}
+
+	if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
+		WooSquare_Sync_Logs::clear_session_log_transients(
+			array(
+				'square_product_sync_log_transient',
+				'square_product_sync_log_id_transient',
+				'square_product_delete_sync_log_transient',
+				'square_product_delete_sync_log_id_transient',
+			)
+		);
+	} else {
+		delete_transient( 'square_product_sync_log_transient' );
+		delete_transient( 'square_product_sync_log_id_transient' );
+	}
+
 	if ( ! empty( $square_to_woo['square_to_woo']['target_categories']['parent_id'] ) ) {
 		$square_to_woo['square_to_woo']['target_products']['parent_id'] = $square_to_woo['square_to_woo']['target_categories']['parent_id'];
 	}
+
 	echo '1';
 	die();
 }
@@ -1294,6 +1384,7 @@ function woo_square_plugin_sync_square_category_to_woo() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	$square_product_sync_log_transientt = get_transient( 'square_product_sync_log_transient' );
 
 	if ( empty( $square_product_sync_log_transientt ) ) {
@@ -1335,14 +1426,18 @@ function woo_square_plugin_sync_square_category_to_woo() {
 			}
 
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
-				$square_product_sync_log_transient[ $result['id'] ][ $result['pro_status'] ] = $result;
-				$square_product_sync_log_transient = array_merge( $square_product_sync_log_transientt, $square_product_sync_log_transient );
+				$square_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+					$square_product_sync_log_transientt,
+					$result['id'],
+					$result['pro_status'],
+					$result
+				);
 				set_transient( 'square_product_sync_log_transient', $square_product_sync_log_transient, 300 );
 				$square_product_sync_log_id_transient = get_transient( 'square_product_sync_log_id_transient' );
 				$woosquare_sync_log                   = new WooSquare_Sync_Logs();
 				$log_id                               = $woosquare_sync_log->log_data_request( $square_product_sync_log_transient, $square_product_sync_log_id_transient, 'square_to_woo', 'category' );
 				if ( ! empty( $log_id ) ) {
-					set_transient( 'square_product_sync_log_id_transient', $log_id, 300 );
+					WooSquare_Sync_Logs::save_session_log_id( 'square_product_sync_log_id_transient', $log_id );
 				}
 			}
 			$action = Helpers::ACTION_ADD;
@@ -1361,15 +1456,19 @@ function woo_square_plugin_sync_square_category_to_woo() {
 				update_option( "is_square_sync_{$result['id']}", 1 );
 			}
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
-				$square_product_sync_log_transient[ $result['id'] ][ $result['pro_status'] ] = $result;
-				$square_product_sync_log_transient = array_merge( $square_product_sync_log_transientt, $square_product_sync_log_transient );
+				$square_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+					$square_product_sync_log_transientt,
+					$result['id'],
+					$result['pro_status'],
+					$result
+				);
 				set_transient( 'square_product_sync_log_transient', $square_product_sync_log_transient, 300 );
 				$square_product_sync_log_id_transient = get_transient( 'square_product_sync_log_id_transient' );
 
 				$woosquare_sync_log = new WooSquare_Sync_Logs();
 				$log_id             = $woosquare_sync_log->log_data_request( $square_product_sync_log_transient, $square_product_sync_log_id_transient, 'square_to_woo', 'category' );
 				if ( ! empty( $log_id ) ) {
-						set_transient( 'square_product_sync_log_id_transient', $log_id, 300 );
+						WooSquare_Sync_Logs::save_session_log_id( 'square_product_sync_log_id_transient', $log_id );
 				}
 			}
 			$target_id = $square_to_woo['square_to_woo']['target_categories'][ $cat_id ]['woo_id'];
@@ -1401,8 +1500,7 @@ function woo_square_plugin_sync_square_category_to_woo() {
 					$woo_product_delete_log_transient                               = array_merge( $woo_product_delete_log_transientt, $woo_product_delete_log_transient );
 					set_transient( 'woo_product_delete_log_transient', $woo_product_delete_log_transient, 300 );
 					$woo_delete_product_log_id_transient = get_transient( 'woo_delete_product_log_id_transient' );
-					$activate_modules_woosquare_plus     = get_option( 'activate_modules_woosquare_plus' . get_transient( 'is_sandbox' ) );
-					if ( true === $activate_modules_woosquare_plus['items_sync_log']['module_activate'] ) {
+					if ( WooSquare_Sync_Logs::should_write_sync_log() ) {
 						$woosquare_sync_log = new WooSquare_Sync_Logs();
 
 						$log_id = $woosquare_sync_log->delete_product_log_data_request( $woo_product_delete_log_transient, $woo_delete_product_log_id_transient, 'category', 'square_to_woo' );
@@ -1433,6 +1531,7 @@ function woo_square_plugin_sync_square_product_to_woo() {
 	if ( ! isset( $_POST['ajaxnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['ajaxnonce'] ) ), 'my_woosquare_ajax_nonce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare-square' ) ) );
 	}
+	woosquare_product_sync_require_manage_woocommerce();
 	global $wpdb;
 	if ( session_status() === PHP_SESSION_NONE ) {
 		woosquare_maybe_start_session();
@@ -1719,14 +1818,18 @@ function woo_square_plugin_sync_square_product_to_woo() {
 				woosquare_maybe_start_session();
 			}
 			if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
-				$square_product_sync_log_transient[ $id['id'] ][ $id['pro_status'] ] = $id;
-				$square_product_sync_log_transient                                   = array_merge( $square_product_sync_log_transientt, $square_product_sync_log_transient );
+				$square_product_sync_log_transient = WooSquare_Sync_Logs::merge_sync_log_transient(
+					$square_product_sync_log_transientt,
+					$id['id'],
+					$id['pro_status'],
+					$id
+				);
 				set_transient( 'square_product_sync_log_transient', $square_product_sync_log_transient, 300 );
 				$square_product_sync_log_id_transient = get_transient( 'square_product_sync_log_id_transient' );
 				$woosquare_sync_log                   = new WooSquare_Sync_Logs();
 				$log_id                               = $woosquare_sync_log->log_data_request( $square_product_sync_log_transient, $square_product_sync_log_id_transient, 'square_to_woo', 'product' );
 				if ( ! empty( $log_id ) ) {
-					set_transient( 'square_product_sync_log_id_transient', $log_id, 300 );
+					WooSquare_Sync_Logs::save_session_log_id( 'square_product_sync_log_id_transient', $log_id );
 				}
 			}
 			$_SESSION['productid']       = $id['id'];
@@ -2184,6 +2287,7 @@ function update_square_to_woo_action() {
 	if ( ! current_user_can( 'manage_woocommerce' ) ) {
 		wp_die( esc_html( __( 'Cheatin&#8217; huh?', 'woosquare' ) ) );
 	}
+
 	$woo_product_sync_log_transientt = get_transient( 'woo_product_sync_log_transient' );
 	if ( empty( $woo_product_sync_log_transientt ) ) {
 		$arr = array();
@@ -2197,6 +2301,7 @@ function update_square_to_woo_action() {
 	$json_items      = null;
 	$session_targets = array();
 	$item_source     = '';
+	$square_item_id  = '';
 
 	if ( ! empty( $_POST['square_item_id'] ) && class_exists( 'WooSquare_Utils' ) ) {
 		$square_item_id = sanitize_text_field( wp_unslash( $_POST['square_item_id'] ) );
@@ -2207,7 +2312,7 @@ function update_square_to_woo_action() {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON must preserve HTML in product descriptions.
 		$raw_import  = wp_unslash( $_POST['import_js_item'] );
 		$json_items  = class_exists( 'WooSquare_Utils' )
-			? WooSquare_Utils::decode_product_sync_json_object( $raw_import )
+			? WooSquare_Utils::decode_product_sync_json_object( $_POST['import_js_item'] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			: json_decode( $raw_import );
 		$item_source = 'post_json';
 	}
@@ -2215,7 +2320,7 @@ function update_square_to_woo_action() {
 	if ( ! empty( $_POST['session_targets'] ) ) {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON structure must not strip HTML from nested product data.
 		$session_targets = class_exists( 'WooSquare_Utils' )
-			? WooSquare_Utils::decode_product_sync_json_array( wp_unslash( $_POST['session_targets'] ) )
+			? WooSquare_Utils::decode_product_sync_json_array( $_POST['session_targets'] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			: json_decode( wp_unslash( $_POST['session_targets'] ), true );
 		if ( ! is_array( $session_targets ) ) {
 			$session_targets = array();
@@ -2223,6 +2328,19 @@ function update_square_to_woo_action() {
 	}
 	$square       = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
 	$synchronizer = new SquareToWooSynchronizer( $square );
+
+	// WP-1250: if manual-update catalog was cleared early, resolve item from Square list cache/API shape.
+	if ( ! is_object( $json_items ) && '' !== $square_item_id && 'transient_catalog' === $item_source ) {
+		$square_items_list = $synchronizer->get_square_items();
+		if ( is_array( $square_items_list ) ) {
+			foreach ( $square_items_list as $candidate ) {
+				if ( is_object( $candidate ) && ! empty( $candidate->id ) && (string) $candidate->id === $square_item_id ) {
+					$json_items = $candidate;
+					break;
+				}
+			}
+		}
+	}
 
 	if ( is_object( $json_items ) && class_exists( 'WooSquare_Utils' ) ) {
 		if ( 'post_json' === $item_source && 'manual' === get_option( 'woo_square_running_sync' ) ) {
@@ -2267,7 +2385,7 @@ function update_square_to_woo_action() {
 			$woosquare_sync_log                   = new WooSquare_Sync_Logs();
 			$log_id                               = $woosquare_sync_log->log_data_request( $square_product_sync_log_transientt, $square_product_sync_log_id_transient, 'square_to_woo', 'product' );
 			if ( ! empty( $log_id ) ) {
-				set_transient( 'square_product_sync_log_id_transient', $log_id, 300 );
+						WooSquare_Sync_Logs::save_session_log_id( 'square_product_sync_log_id_transient', $log_id );
 			}
 		}
 
@@ -2293,6 +2411,7 @@ function update_square_to_woo_action() {
  * function is not called twice. It also clears the session variable used to track the synchronization.
  */
 function woo_square_plugin_terminate_manual_square_sync() {
+	woosquare_product_sync_require_manage_woocommerce();
 	// stop synchronization if only started manually.
 	if ( ! strcmp( get_option( 'woo_square_running_sync' ), 'manual' ) ) {
 		update_option( 'woo_square_running_sync', false );
@@ -2304,6 +2423,27 @@ function woo_square_plugin_terminate_manual_square_sync() {
 	if ( ! isset( $square_to_woo['square_to_woo'] ) ) {
 		return;
 	}
+
+	if ( class_exists( 'WooSquare_Dashboard' ) ) {
+		WooSquare_Dashboard::record_manual_sync_activity_from_transient( 'square_product_sync_log_transient' );
+	}
+
+	if ( class_exists( 'WooSquare_Sync_Logs' ) ) {
+		WooSquare_Sync_Logs::flush_manual_sync_log_from_transient(
+			'square_product_sync_log_transient',
+			'square_product_sync_log_id_transient',
+			'square_to_woo'
+		);
+		WooSquare_Sync_Logs::clear_session_log_transients(
+			array(
+				'square_product_sync_log_transient',
+				'square_product_sync_log_id_transient',
+				'square_product_delete_sync_log_transient',
+				'square_product_delete_sync_log_id_transient',
+			)
+		);
+	}
+
 	woo_square_delete_square_to_woo();
 	if ( class_exists( 'WooSquare_Utils' ) ) {
 		WooSquare_Utils::delete_square_to_woo_manual_update_items_catalog();

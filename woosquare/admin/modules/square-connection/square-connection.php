@@ -82,8 +82,7 @@ add_action( 'wp_ajax_save_woosquare_alerts', 'woosquare_square_connection_save_a
 
 		<div id="tabs" class="md-elevation-4dp bg-theme-primary">
 			<?php
-			$woosquare_plus = new woosquare_plus();
-			echo wp_kses_post( $woosquare_plus->wooplus_get_toptabs() );
+			echo wp_kses_post( woosquare_plus_get_toptabs_html() );
 			?>
 			
 		</div>

@@ -667,8 +667,14 @@ class Square {
 			$currency = get_woocommerce_currency();
 		}
 
-		if ( gettype( $total ) === 'string' ) {
-			$total = (float) $total; // In cents.
+		if ( null === $total || '' === $total ) {
+			$total = 0.0;
+		} elseif ( is_string( $total ) ) {
+			$total = (float) $total;
+		} elseif ( ! is_numeric( $total ) ) {
+			$total = 0.0;
+		} else {
+			$total = (float) $total;
 		}
 
 		switch ( strtoupper( $currency ) ) {

@@ -67,8 +67,7 @@
                     {
                         namespace: 'woosquare-giftcard',
                         data: {
-                            add_gift_box:   jQuery("#add_gift_box").val(),
-                            sq_payment_id_box:   jQuery("#sq_payment_id_box").val(),
+                            add_gift_box: '1',
                         },
                     }
                 );

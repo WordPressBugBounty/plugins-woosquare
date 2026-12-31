@@ -54,7 +54,8 @@ class Woosquare_Payment_Block extends AbstractPaymentMethodType {
 	 */
 	public function initialize() {
 
-		$this->settings = get_option( 'woocommerce_square_plus' . get_transient( 'is_sandbox' ) . '_settings' );
+		$settings       = get_option( 'woocommerce_square_plus' . get_transient( 'is_sandbox' ) . '_settings', array() );
+		$this->settings = is_array( $settings ) ? $settings : array();
 		include_once plugin_dir_path( __DIR__ ) . 'square-payments/class-woosquare-plus-gateway.php';
 
 		include_once plugin_dir_path( __DIR__ ) . 'square-payments/class-woosquarepos-gateway.php';
@@ -303,7 +304,7 @@ class Woosquare_Payment_Block extends AbstractPaymentMethodType {
 
 		return array(
 			'application_id'           => WOOSQU_PLUS_APPID,
-			'method_title'             => $this->settings['title'],
+			'method_title'             => $this->settings['title'] ?? __( 'Credit card (Square)', 'woosquare' ),
 			'sandbox'                  => get_transient( 'is_sandbox' ),
 			'square_google_pay_id'     => 'square_google_pay' . get_transient( 'is_sandbox' ),
 			'google_method_enabled'    => isset( $this->google_method_enabled ) && 'yes' === $this->google_method_enabled,

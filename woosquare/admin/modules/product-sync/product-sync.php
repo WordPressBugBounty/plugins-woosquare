@@ -752,6 +752,7 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 		$woo_square_listsaved_products_square = get_option( 'woo_square_listsaved_products_square' );
 		$woo_square_sync_preference           = get_option( 'woo_square_sync_preference' );
 		$woo_square_auto_sync                 = get_option( 'woo_square_auto_sync' );
+
 		// Sync preference check karein.
 		if ( 0 === $woo_square_sync_preference && 1 === $woo_square_auto_sync ) {
 			if ( ! in_array( $square_product['id'], $woo_square_listsaved_products_square, true ) ) {
@@ -837,7 +838,7 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- JSON must preserve HTML in product descriptions.
 		$batch = class_exists( 'WooSquare_Utils' )
-			? WooSquare_Utils::decode_product_sync_json_array( wp_unslash( $_POST['batch'] ) )
+			? WooSquare_Utils::decode_product_sync_json_array( $_POST['batch'] ) // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 			: json_decode( wp_unslash( $_POST['batch'] ), true );
 
 		if ( empty( $batch ) || ! is_array( $batch ) ) {
@@ -1059,20 +1060,24 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 	function square_stock_sync_handler() {
 		global $wpdb;
 		if ( isset( $_SERVER['REQUEST_METHOD'] ) && 'GET' === $_SERVER['REQUEST_METHOD'] ) {
-			echo die( 'Callback request working!' );
+			echo die( 'Callback request working!' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Legacy GET probe for merchants.
 		}
-		$post_data = json_decode( file_get_contents( 'php://input' ) );
+		$raw_body  = file_get_contents( 'php://input' );
+		$post_data = json_decode( $raw_body );
 		if ( ! $post_data ) {
-			echo die( 'Callback request working with no post data' );
+			echo die( 'Callback request working with no post data' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Legacy probe.
 		}
 		if ( isset( $post_data->event_type ) && 'TEST_NOTIFICATION' === $post_data->event_type ) {
-			header( 'HTTP/1.1 200 OK' );
+			status_header( 200 );
 			die();
 		}
-		$get_var = 'get_var';
-		$prepare = 'prepare';
+
+		$allow_body_quantities = false;
+		$get_var               = 'get_var';
+		$prepare               = 'prepare';
 		if ( ! empty( $post_data->data ) ) {
-			$catalog_object_id = array();
+			$catalog_object_ids = array();
+			$linked_products    = array();
 
 			if (
 				empty( $post_data->data->object->inventory_counts ) ||
@@ -1082,85 +1087,53 @@ if ( ( ! in_array( 'woocommerce/woocommerce.php', apply_filters( 'active_plugins
 				die();
 			}
 
-			foreach ( $post_data->data->object->inventory_counts as $key => $inventory_counts ) {
-				// Lookup only Square ID meta keys so large postmeta tables stay indexed/fast.
-				$result = $wpdb->$get_var(
+			foreach ( $post_data->data->object->inventory_counts as $inventory_counts ) {
+				if ( empty( $inventory_counts->catalog_object_id ) ) {
+					continue;
+				}
+				$catalog_id = (string) $inventory_counts->catalog_object_id;
+				$product_id = $wpdb->$get_var(
 					$wpdb->$prepare(
-						"SELECT COUNT(*) FROM $wpdb->postmeta
+						"SELECT post_id FROM $wpdb->postmeta
 						WHERE meta_key IN ( 'variation_square_id', 'square_id', '_square_item_variation_id' )
-						AND meta_value = %s",
-						$inventory_counts->catalog_object_id
+						AND meta_value = %s
+						LIMIT 1",
+						$catalog_id
 					)
 				);
-				if ( isset( $result ) && $result > 0 ) {
-					$catalog_object_id[] = $inventory_counts->catalog_object_id;
+				if ( empty( $product_id ) ) {
+					continue;
 				}
+				$linked_products[ $catalog_id ] = (int) $product_id;
+				$catalog_object_ids[]           = $catalog_id;
 			}
 
-			// No linked products — skip Square API (empty object_ids returns 400).
-			if ( empty( $catalog_object_id ) ) {
+			if ( empty( $linked_products ) ) {
 				header( 'HTTP/1.1 200 OK' );
 				die();
 			}
 
-			$square   = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
-			$response = array();
-			$method   = 'POST';
-			$url      = 'https://connect.squareup' . get_transient( 'is_sandbox' ) . '.com/v2/catalog/batch-retrieve';
-			$headers  = array(
-				'Authorization'  => 'Bearer ' . get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), // Use verbose mode in cURL to determine the format you want for this header.
-				'Content-Type'   => 'application/json;',
-				'Square-Version' => '2020-12-16',
-			);
-			$args     = array(
-				'object_ids'              => $catalog_object_id,
-				'include_related_objects' => true,
-			);
-			$response = $square->wp_remote_woosquare_v2( $url, $args, $method, $headers, $response );
-			if ( ! empty( $response['response'] ) ) {
-				if ( 200 === $response['response']['code'] && 'OK' === $response['response']['message'] ) {
-					$catalog_object = json_decode( $response['body'], false );
+			$catalog_object_ids   = array_values( array_unique( $catalog_object_ids ) );
+			$square               = new Square( get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) ), get_option( 'woo_square_location_id' . get_transient( 'is_sandbox' ) ), WOOSQU_PLUS_APPID );
+			$inventory_quantities = woosquare_stocksync_fetch_inventory_quantities( $catalog_object_ids, $square );
 
-					foreach ( $catalog_object as $object ) {
-						if ( isset( $object->type ) && 'ITEM' === $object->type && isset( $object->item_data->variations ) ) {
-							foreach ( $object->item_data->variations as $variation ) {
-								if ( isset( $variation->item_variation_data->sku ) ) {
-									$sku      = $variation->item_variation_data->sku;
-									$id       = $variation->id;
-									$quantity = null;
-									if ( isset( $post_data->data->object->inventory_counts ) && is_array( $post_data->data->object->inventory_counts ) ) {
-										foreach ( $post_data->data->object->inventory_counts as $inventory ) {
-											if ( isset( $inventory->catalog_object_id ) && $inventory->catalog_object_id === $id ) {
-												$quantity = $inventory->quantity;
-												break;
-											}
-										}
-									}
-									// SKU se product ID log.
-									$product_id = $wpdb->$get_var(
-										$wpdb->$prepare(
-											"
-										SELECT post_id 
-										FROM $wpdb->postmeta 
-										WHERE meta_key = '_sku' 
-										AND meta_value = %s
-										LIMIT 1
-									",
-											$sku
-										)
-									);
-									$product_id = $product_id ? intval( $product_id ) : null;
-									if ( ! empty( $product_id ) && is_numeric( $quantity ) ) {
-										$product = wc_get_product( $product_id );
-										$product->set_stock_quantity( $quantity );
-										$product->set_manage_stock( true );
-										$product->save();
-									}
-								}
-							}
-						}
-					}
+			foreach ( $linked_products as $catalog_id => $product_id ) {
+				$quantity = woosquare_stocksync_resolve_quantity(
+					$catalog_id,
+					$inventory_quantities,
+					array(),
+					$allow_body_quantities
+				);
+				if ( ! is_numeric( $quantity ) ) {
+					continue;
 				}
+				$product = wc_get_product( $product_id );
+				if ( ! $product ) {
+					continue;
+				}
+				$product->set_stock_quantity( $quantity );
+				$product->set_manage_stock( true );
+				$product->save();
 			}
 		}
 		die();

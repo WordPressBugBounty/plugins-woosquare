@@ -16,8 +16,7 @@
 
 		<div id="tabs" class="md-elevation-4dp bg-theme-primary">
 			<?php
-			$woosquare_plus = new Woosquare_Plus();
-			echo wp_kses_post( $woosquare_plus->wooplus_get_toptabs() );
+			echo wp_kses_post( woosquare_plus_get_toptabs_html() );
 			?>
 
 		</div>

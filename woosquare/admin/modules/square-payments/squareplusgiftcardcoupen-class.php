@@ -30,6 +30,7 @@ add_action( 'woocommerce_order_status_on-hold_to_cancelled', 'woosquare_gift_can
 add_action( 'woocommerce_order_status_processing_to_cancelled', 'woosquare_gift_cancel_payment' );
 add_action( 'woocommerce_order_status_on-hold_to_refunded', 'woosquare_gift_refund_payment' );
 add_action( 'woocommerce_order_status_processing_to_refunded', 'woosquare_gift_refund_payment' );
+add_action( 'woocommerce_checkout_create_order', 'woosquare_gift_card_persist_order_meta', 20, 2 );
 add_action( 'woocommerce_checkout_order_processed', 'woosquare_checkout_order_processed_square_capture', 10, 1 );
 add_action( 'woocommerce_store_api_checkout_order_processed', 'woosquare_checkout_order_processed_square_capture', 10, 1 );
 
@@ -49,13 +50,11 @@ function sqaure_redeem_coupen_code_cancel_payment() {
 	}
 	if ( isset( $_POST['action'] ) && 'sqaure_redeem_coupen_code_cancel_payment' === $_POST['action'] ) {
 
-		$sq_gift_card_data = get_transient( 'sq_gift_card_data' );
-		if ( isset( $_POST['paymentID'] ) ) {
-			$trans_id = sanitize_text_field( wp_unslash( $_POST['paymentID'] ) );
-		} elseif ( $sq_gift_card_data['payment_id'] ) {
-			$trans_id = $sq_gift_card_data['payment_id'];
-		} elseif ( isset( $_POST['orderID'] ) ) {
-			$trans_id = get_option( 'gift_card_create_order' . sanitize_text_field( wp_unslash( $_POST['orderID'] ) ) );
+		$session    = woosquare_gift_card_session_get();
+		$trans_id   = ! empty( $session['payment_id'] ) ? (string) $session['payment_id'] : '';
+		$posted_pay = isset( $_POST['paymentID'] ) ? sanitize_text_field( wp_unslash( $_POST['paymentID'] ) ) : '';
+		if ( '' !== $trans_id && '' !== $posted_pay && $posted_pay !== $trans_id ) {
+			wp_send_json_error( array( 'message' => 'Invalid gift card payment.' ), 403 );
 		}
 
 		if ( ! empty( $trans_id ) ) {
@@ -84,30 +83,25 @@ function sqaure_redeem_coupen_code_cancel_payment() {
 			);
 
 			if ( is_wp_error( $result ) ) {
-				update_option( 'cancel_payment_gf_card' . $trans_id, $result->get_error_message() );
+				if ( class_exists( 'WooSquare_Payment_Logger' ) ) {
+					WooSquare_Payment_Logger::log( 'Gift card cancel error: ' . $result->get_error_message() );
+				}
 				$result = wp_json_encode( $result );
-				delete_transient( 'sq_gift_card_data' );
-				delete_transient( 'woosquare_giftcard_fees' );
-				woosquare_unset_gift_session_amount();
+				woosquare_gift_card_session_clear();
 				echo esc_html( $result );
 
 			} elseif ( ! empty( $result->errors ) ) {
-				update_option( 'cancel_payment_gf_card' . $trans_id, $result->errors );
+				if ( class_exists( 'WooSquare_Payment_Logger' ) ) {
+					WooSquare_Payment_Logger::log( 'Gift card cancel errors: ' . wp_json_encode( $result->errors ) );
+				}
 				$result = wp_json_encode( $result );
-				delete_transient( 'sq_gift_card_data' );
-				delete_transient( 'woosquare_giftcard_fees' );
-				woosquare_unset_gift_session_amount();
+				woosquare_gift_card_session_clear();
 				echo esc_html( $result );
 			} elseif ( 'VOIDED' === $result->payment->card_details->status
 				||
 				'FAILED' === $result->payment->card_details->status
 			) {
-				update_option( 'square_gift_card_charge' . $trans_id, $result );
-
-				delete_transient( 'sq_gift_card_data' );
-				delete_transient( 'woosquare_giftcard_fees' );
-				delete_transient( 'squ_giftfee' );
-				woosquare_unset_gift_session_amount();
+				woosquare_gift_card_session_clear();
 				wp_send_json_success( $result );
 
 			}
@@ -177,7 +171,9 @@ function woosqaure_redeem_coupen_code() {
 			'Cache-Control'  => 'no-cache',
 		);
 
-		update_option( 'gift_card_request_' . gmdate( 'm/d/Y h:i:s a', time() ), $data );
+		if ( class_exists( 'WooSquare_Payment_Logger' ) ) {
+			WooSquare_Payment_Logger::log( 'Gift card redeem request: ' . wp_json_encode( $data ) );
+		}
 		$result = json_decode(
 			wp_remote_retrieve_body(
 				wp_remote_post(
@@ -193,29 +189,32 @@ function woosqaure_redeem_coupen_code() {
 			)
 		);
 
-		update_option( 'gift_card_response_' . gmdate( 'm/d/Y h:i:s a', time() ), $result );
-		$balance = 0;
+		if ( class_exists( 'WooSquare_Payment_Logger' ) ) {
+			WooSquare_Payment_Logger::log( 'Gift card redeem response: ' . wp_json_encode( $result ) );
+		}
+		if ( isset( $result->errors ) || empty( $result->payment->id ) || ! isset( $result->payment->amount_money->amount ) ) {
+			echo wp_json_encode( $result );
+			die();
+		}
 
 		$paidamount = ( $result->payment->amount_money->amount / 100 );
-
-		$balance = ( $amount_to_pay / 100 ) - $paidamount;
+		$balance    = ( $amount_to_pay / 100 ) - $paidamount;
 
 		$result->payment->balance = $balance;
 
-		if ( ! isset( $result->errors ) ) {
-			$data = array(
-				'orderID'     => $order_id,
-				'payment_id'  => $result->payment->id,
-				'balance'     => $balance,
-				'amountToPay' => $amount_to_pay,
-				'paidamount'  => $paidamount,
+		if ( ! isset( $result->errors ) && isset( $result->payment->id, $result->payment->amount_money->amount ) ) {
+			woosquare_gift_card_legacy_transients_clear();
+			woosquare_gift_card_session_set(
+				array(
+					'payment_id'     => (string) $result->payment->id,
+					'amount_cents'   => (int) $result->payment->amount_money->amount,
+					'amount_display' => $paidamount,
+					'balance'        => $balance,
+					'reference_id'   => (string) $order_id,
+					'apply_enabled'  => false,
+				)
 			);
-			set_transient( 'sq_gift_card_data', $data, 600 );
 		}
-
-		set_transient( 'squ_giftfee_session', $result, 600 );
-		set_transient( 'squ_add_gift_box', $result->payment->amount_money->amount, 600 );
-		update_option( 'gift_card_create_order' . $order_id, $result->payment->id );
 
 		echo wp_json_encode( $result );
 	}
@@ -257,72 +256,77 @@ add_action( 'wp_footer', 'woocommerce_add_square_gift_box' );
  */
 function check_if_woosquare_giftcard_fees_applied( $post_data ) {
 	parse_str( $post_data, $checkout_fields );
-	set_transient( 'woosquare_giftcard_fees', $checkout_fields, 1000 );
+	woosquare_gift_card_sync_apply_from_checkout_fields( $checkout_fields );
 }
 
+/**
+ * Persist gift card payment data on the order from the current WC session.
+ *
+ * @param WC_Order $order Order being created.
+ * @param array    $data  Checkout data.
+ */
+function woosquare_gift_card_persist_order_meta( $order, $data ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed
+	if ( ! is_a( $order, 'WC_Order' ) || ! woosquare_gift_card_is_apply_enabled() ) {
+		return;
+	}
+	$session = woosquare_gift_card_session_get();
+	if ( empty( $session['payment_id'] ) ) {
+		return;
+	}
+	$order->update_meta_data( 'square_gift_card_coupen_payment_id', (string) $session['payment_id'] );
+	if ( isset( $session['amount_display'] ) ) {
+		$order->update_meta_data( 'square_gift_card_coupen_payment_amount', $session['amount_display'] );
+	}
+}
+
+/**
+ * Sync the apply flag from classic checkout.
+ *
+ * update_order_review sends the form in post_data. An unchecked box is omitted,
+ * which turns the discount off. Block checkout sets the flag in the Store API
+ * callback and must not be cleared here when that field is absent.
+ *
+ * @return void
+ */
+function woosquare_gift_card_sync_apply_from_classic_request() {
+	if ( isset( $_POST['post_data'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$parsed = array();
+		parse_str( sanitize_text_field( wp_unslash( $_POST['post_data'] ) ), $parsed ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$enabled = isset( $parsed['add_gift_box'] ) && '' !== (string) $parsed['add_gift_box'];
+		woosquare_gift_card_set_apply_enabled( $enabled );
+		return;
+	}
+
+	if ( isset( $_POST['add_gift_box'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$posted = sanitize_text_field( wp_unslash( $_POST['add_gift_box'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		woosquare_gift_card_set_apply_enabled( '' !== $posted );
+	}
+}
 
 /**
  * Adds a fee to the WooCommerce cart for Square gift card.
  *
- * This function checks for the presence of gift card data in transients and applies
- * the appropriate fee to the cart. It also handles the cleanup of transients if no gift
- * card data is found.
+ * Amount comes from the current WC session (Square authorization), never from POST.
+ * Do not read the cart total inside this hook: it is still 0 while fees are calculated.
  *
  * @return void
  */
 function woo_add_square_giftcard_cart_fee() {
-
-	if ( ! empty( get_transient( 'woosquare_giftcard_fees' ) ) ) {
-		$post_data = get_transient( 'woosquare_giftcard_fees' );
-		if ( ! empty( $post_data['add_gift_box'] ) ) {
-			$extracost = get_transient( 'squ_add_gift_box' );
-
-			WC()->cart->add_fee( 'Square Gift Card', -$extracost / 100 );
-
-			set_transient( 'sq_payment_id_box', $post_data['sq_payment_id_box'], 600 );
-			set_transient( 'add_gift_box', $post_data['add_gift_box'], 600 );
-			set_transient( 'squ_giftfee', $post_data, 600 );
-
-		} else {
-			delete_transient( 'squ_giftfee' );
-			delete_transient( 'woosquare_giftcard_fees' );
-		}
-	} else {
-		delete_transient( 'squ_giftfee' );
-		delete_transient( 'woosquare_giftcard_fees' );
-	}
-
-	$is_block_checkout = WC_Blocks_Utils::has_block_in_page( wc_get_page_id( 'checkout' ), 'woocommerce/checkout' );
-
-	if ( $is_block_checkout ) {
-		if ( empty( get_transient( 'woosquare_giftcard_fees' ) ) || ! $_POST || ( is_admin() && ! is_ajax() ) || empty( get_transient( 'sq_gift_card_data' ) ) ) { // phpcs:ignore
-			// return; this conflict with lagecy checkout and code for block checkout.
-		}
-	}
-
-	if ( ! $_POST || ( is_admin() && ! is_ajax() ) || empty( get_transient( 'sq_gift_card_data' ) ) ) { // phpcs:ignore
+	if ( is_admin() && ! wp_doing_ajax() ) {
 		return;
 	}
 
-	if ( isset( $_POST['post_data'] ) ) { // phpcs:ignore
-		$post_data_raw = sanitize_text_field( wp_unslash( $_POST['post_data'] ) ); // phpcs:ignore
-		parse_str( $post_data_raw, $post_data );
-	} else {
-		$post_data = array_map( 'sanitize_text_field', wp_unslash( $_POST ) ); // phpcs:ignore
+	woosquare_gift_card_sync_apply_from_classic_request();
+
+	$discount_cents = woosquare_gift_card_discount_cents();
+	if ( $discount_cents <= 0 || ! function_exists( 'WC' ) || ! WC()->cart ) {
+		return;
 	}
 
-	if ( isset( $post_data['add_gift_box'] ) ) {
-		$extracost = get_transient( 'squ_add_gift_box' );
+	$is_block_checkout = class_exists( 'WC_Blocks_Utils' ) && WC_Blocks_Utils::has_block_in_page( wc_get_page_id( 'checkout' ), 'woocommerce/checkout' );
+	$fee_name          = $is_block_checkout ? 'Square Gift Card' : 'Gift Card';
 
-		WC()->cart->add_fee( 'Gift Card', -$extracost / 100 );
-
-		set_transient( 'add_gift_box', $post_data['add_gift_box'], 600 );
-		set_transient( 'sq_payment_id_box', $post_data['sq_payment_id_box'], 600 );
-		set_transient( 'squ_giftfee', $post_data, 600 );
-
-	} else {
-		delete_transient( 'squ_giftfee' );
-	}
+	WC()->cart->add_fee( $fee_name, ( -1 * $discount_cents ) / 100 );
 }
 
 add_action( 'woocommerce_cart_calculate_fees', 'woo_add_square_giftcard_cart_fee', 99 );
@@ -481,28 +485,10 @@ function payment_scripts_giftcardpay() {
 	$currency_cod                = get_option( 'woocommerce_currency' );
 	$country_code                = get_country_codes( $currency_cod );
 
-	if ( empty( get_transient( 'squ_giftfee_session' ) ) ) {
-		woosquare_unset_gift_session_amount();
-		delete_transient( 'sq_gift_card_data' );
-	}
-	$giftcardd_transient = get_transient( 'sq_gift_card_data' );
-	if ( ! empty( get_transient( 'squ_giftfee' ) ) ) {
-		$squ_giftfee = true;
-	} else {
-		$squ_giftfee = false;
-
-	}
-	if ( ! empty( $giftcardd_transient ) ) {
-		$session_payment_id = $giftcardd_transient['payment_id'];
-	} else {
-		$session_payment_id = '';
-	}
-
-	if ( ! empty( $giftcardd_transient['paidamount'] ) ) {
-		$session_payment = $giftcardd_transient['paidamount'];
-	} else {
-		$session_payment = '';
-	}
+	$gift_session       = woosquare_gift_card_session_get();
+	$squ_giftfee        = woosquare_gift_card_is_apply_enabled();
+	$session_payment_id = ! empty( $gift_session['payment_id'] ) ? (string) $gift_session['payment_id'] : '';
+	$session_payment    = isset( $gift_session['amount_display'] ) ? $gift_session['amount_display'] : '';
 
 	if ( get_transient( 'is_sandbox' ) ) {
 		$endpoint = 'sandbox.web';
@@ -612,11 +598,20 @@ function woosquare_checkout_order_processed_square_capture( $order ) {
 	if ( is_numeric( $order ) ) {
 		$order = wc_get_order( $order );
 	}
-	$payment_id   = get_transient( 'sq_payment_id_box' );
-	$add_gift_box = get_transient( 'add_gift_box' );
-	if ( ! empty( $payment_id ) && ! empty( $add_gift_box ) ) {
-		$order->update_meta_data( 'square_gift_card_coupen_payment_id', $payment_id );
-		$order->update_meta_data( 'square_gift_card_coupen_payment_amount', $add_gift_box );
+	$payment_id   = (string) $order->get_meta( 'square_gift_card_coupen_payment_id', true );
+	$add_gift_box = $order->get_meta( 'square_gift_card_coupen_payment_amount', true );
+	if ( '' === $payment_id ) {
+		$session = woosquare_gift_card_session_get();
+		if ( ! empty( $session['payment_id'] ) && woosquare_gift_card_is_apply_enabled() ) {
+			$payment_id   = (string) $session['payment_id'];
+			$add_gift_box = isset( $session['amount_display'] ) ? $session['amount_display'] : $add_gift_box;
+			$order->update_meta_data( 'square_gift_card_coupen_payment_id', $payment_id );
+			if ( '' !== $add_gift_box && null !== $add_gift_box ) {
+				$order->update_meta_data( 'square_gift_card_coupen_payment_amount', $add_gift_box );
+			}
+		}
+	}
+	if ( ! empty( $payment_id ) && '' !== $add_gift_box && null !== $add_gift_box ) {
 
 		$token = get_option( 'woo_square_access_token' . get_transient( 'is_sandbox' ) );
 
@@ -663,14 +658,7 @@ function woosquare_checkout_order_processed_square_capture( $order ) {
 				$msg = '';
 			}
 
-			woosquare_unset_gift_session_amount();
-			delete_transient( 'sq_gift_card_data' );
-
-			delete_transient( 'squ_giftfee' );
-			delete_transient( 'squ_giftfee_session' );
-			delete_transient( 'sq_payment_id_box' );
-			delete_transient( 'add_gift_box' );
-			delete_transient( 'woosquare_giftcard_fees' );
+			woosquare_gift_card_session_clear();
 			// Translators: %1$s is the message content, %2$s is the payment ID.
 			$order->add_order_note( sprintf( __( 'Square Gift charge complete %1$s (Charge ID: %2$s)', 'woosquare' ), $msg, $payment_id ) );
 
